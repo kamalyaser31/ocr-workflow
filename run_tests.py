@@ -697,6 +697,121 @@ def test_convert_to_docx_atomic_cleanup_on_failure() -> None:
     in_temporary_project(scenario)
 
 
+def test_convert_to_docx_scopes_footnotes_and_page_headings() -> None:
+    def scenario(project_dir: Path) -> None:
+        md_path = project_dir / "input.md"
+        docx_path = project_dir / "output.docx"
+        md_path.write_text(
+            "--- Page 1 ---\nكلمة[^1] أولى.\n\n--- Footnotes ---\n\n"
+            "[^1]: في الأصل: أولى\n\n"
+            "--- Page 2 ---\nكلمة[^1] ثانية.\n\n[^1]: في الأصل: ثانية\n",
+            encoding="utf-8",
+        )
+        prepared = convert_to_docx_module.scope_page_content(
+            md_path.read_text(encoding="utf-8"), "صفحة"
+        )
+        assert "###### صفحة 2" in prepared
+        assert prepared.count("[^p1-1]") == 2
+        assert prepared.count("[^p2-1]") == 2
+        assert "--- Page" not in prepared
+        assert "Footnotes" not in prepared
+        literal_and_cross_page = convert_to_docx_module.scope_page_content(
+            "--- Page 1 ---\nregex [^0-9] note[^7]\n--- Page 2 ---\n[^7]: tail\n",
+            "Page",
+        )
+        assert "[^0-9]" in literal_and_cross_page
+        assert literal_and_cross_page.count("[^7]") == 2
+        assert md_path.read_text(encoding="utf-8").count("[^1]") == 4
+
+        if convert_to_docx_module.find_pandoc() is None:
+            return
+        assert convert_to_docx_module.markdown_to_docx(str(md_path), str(docx_path))
+        with zipfile.ZipFile(docx_path) as docx_archive:
+            notes_xml = docx_archive.read("word/footnotes.xml").decode("utf-8")
+            document_xml = docx_archive.read("word/document.xml").decode("utf-8")
+        assert "أولى" in notes_xml and "ثانية" in notes_xml
+        assert 'w:val="Heading6"' in document_xml
+        assert not list(project_dir.glob(".output.*"))
+
+    in_temporary_project(scenario)
+
+
+def test_split_opens_owner_password_pdf_and_rejects_user_password() -> None:
+    def scenario(project_dir: Path) -> None:
+        for name, user_password in (("restricted.pdf", ""), ("locked.pdf", "x")):
+            writer = PdfWriter()
+            writer.add_blank_page(width=72, height=72)
+            writer.encrypt(user_password=user_password, owner_password="owner")
+            with (project_dir / name).open("wb") as pdf_file:
+                writer.write(pdf_file)
+
+        _, total_pages = split_pdf_module.safe_load_pdf("restricted.pdf")
+        assert total_pages == 1
+        assert_raises(ValueError, lambda: split_pdf_module.safe_load_pdf("locked.pdf"))
+
+    in_temporary_project(scenario)
+
+
+def test_validation_isolates_unreadable_part_and_trims_marker_spaces() -> None:
+    def scenario(project_dir: Path) -> None:
+        output_dir = project_dir / "output_parts"
+        output_dir.mkdir()
+        progress_path = output_dir / "progress.json"
+        chunks = []
+        for part in (1, 2):
+            chunk = completed_chunk(part, part)
+            chunk["status"] = "pending"
+            chunk["output_file"] = ""
+            chunks.append(chunk)
+        write_progress(progress_path, chunks)
+        (output_dir / "part_1_temp.md").write_bytes(b"\xff\xfe broken")
+        (output_dir / "part_2_temp.md").write_text(
+            "\ufeff--- Page 2 ---  \nText", encoding="utf-8"
+        )
+
+        counts = validate_chunk_module.run_validation(
+            [1, 2], str(progress_path), str(output_dir)
+        )
+        assert counts == (1, 1, 0)
+        saved_progress = json.loads(progress_path.read_text(encoding="utf-8"))
+        assert saved_progress["chunks"][0]["status"] == "failed"
+        saved_text = (output_dir / "part_2_output.md").read_text(encoding="utf-8")
+        assert not saved_text.startswith("\ufeff")
+
+    in_temporary_project(scenario)
+
+
+def test_merge_prints_quality_report_and_completes() -> None:
+    def scenario(project_dir: Path) -> None:
+        output_dir = project_dir / "output_parts"
+        output_dir.mkdir()
+        page_bodies = [
+            "نص سليم ﴿الْأَبْتَرُ﴾",
+            "",
+            "کلمة[^p3-1] ﴿ناقص",
+            "[نص غير مقروء لخلل مادي في الأصل: بقعة]",
+        ]
+        chunks = [completed_chunk(page, page) for page in range(1, 5)]
+        write_progress(output_dir / "progress.json", chunks)
+        for chunk, body in zip(chunks, page_bodies):
+            (output_dir / chunk["output_file"]).write_text(
+                f"--- Page {chunk['start_page']} ---\n{body}", encoding="utf-8"
+            )
+        completed_process = run_script("merge_parts.py", [], project_dir)
+        report = completed_process.stdout
+        assert completed_process.returncode == 0
+        assert (project_dir / "md" / "book.md").is_file()
+        assert not (output_dir / "progress.json").exists()
+        assert "عدد الصفحات: 4" in report
+        assert "صفحات بلا نص ولا وسم (1): 2" in report
+        assert "صفحات فيها نص غير مقروء (1): 4" in report
+        assert "حواش مُحال إليها بلا تعريف (1): 3" in report
+        assert "أقواس قرآنية غير متزنة (1): 3" in report
+        assert "(ک ی ﬁ ﬂ) (1): 3" in report
+
+    in_temporary_project(scenario)
+
+
 TESTS = [
     test_page_ranges_keep_only_document_intersection,
     test_invalid_selection_creates_no_workspace,
@@ -721,6 +836,10 @@ TESTS = [
     test_custom_page_range_single_chunk_cleanup,
     test_validation_resume_all_completed_chunks,
     test_convert_to_docx_atomic_cleanup_on_failure,
+    test_convert_to_docx_scopes_footnotes_and_page_headings,
+    test_split_opens_owner_password_pdf_and_rejects_user_password,
+    test_validation_isolates_unreadable_part_and_trims_marker_spaces,
+    test_merge_prints_quality_report_and_completes,
 ]
 
 

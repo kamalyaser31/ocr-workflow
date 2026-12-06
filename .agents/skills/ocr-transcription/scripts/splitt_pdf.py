@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.errors import PdfReadError
+from pypdf.errors import PyPdfError
 
 # Ensure local scripts directory is in sys.path for importing _shared
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,7 +33,8 @@ def safe_load_pdf(input_pdf_path: str):
         raise FileNotFoundError(f"PDF file not found at '{input_pdf_path}'")
     try:
         reader = PdfReader(input_pdf_path)
-        if reader.is_encrypted:
+        # Owner-password PDFs restrict editing only and open with an empty password.
+        if reader.is_encrypted and not reader.decrypt(""):
             raise ValueError(
                 f"The PDF file '{input_pdf_path}' is encrypted or "
                 "password-protected."
@@ -44,7 +45,7 @@ def safe_load_pdf(input_pdf_path: str):
                 f"The PDF file '{input_pdf_path}' contains 0 pages or is " "corrupted."
             )
         return reader, total_pages
-    except (PdfReadError, OSError) as e:
+    except (PyPdfError, OSError) as e:
         raise RuntimeError(
             f"Failed to read PDF file '{input_pdf_path}'. It may be corrupt "
             f"or invalid. Detail: {e}"
@@ -181,6 +182,8 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--info_only",
+        "--info-only",
+        dest="info_only",
         action="store_true",
         help="Only show total pages / selected pages info.",
     )

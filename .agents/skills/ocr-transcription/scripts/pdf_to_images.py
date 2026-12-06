@@ -330,7 +330,11 @@ def main() -> int:
         help="Pages per chunk (default: 20).",
     )
     parser.add_argument(
-        "--info-only", action="store_true", help="Print page count and exit."
+        "--info-only",
+        "--info_only",
+        dest="info_only",
+        action="store_true",
+        help="Print page count and exit.",
     )
     args = parser.parse_args()
 

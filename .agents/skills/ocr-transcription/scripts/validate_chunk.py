@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import sys
 import argparse
 import io
@@ -8,17 +7,19 @@ from pathlib import Path
 
 # Ensure local scripts directory is in sys.path for importing _shared
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _shared import write_json_atomic, write_text_atomic  # noqa: E402
-
-PAGE_MARKER_PATTERN = re.compile(r"^--- Page ([0-9]+) ---\r?$", re.MULTILINE)
+from _shared import (  # noqa: E402
+    PAGE_MARKER_LINE,
+    write_json_atomic,
+    write_text_atomic,
+)
 
 
 def _check_page_markers(output_text: str, start_page: int, end_page: int):
     """Check marker position, count, and sequence without I/O."""
     expected_pages = end_page - start_page + 1
     normalized_text = output_text.removeprefix("\ufeff")
-    first_line = normalized_text.splitlines()[0] if normalized_text else ""
-    markers = PAGE_MARKER_PATTERN.findall(normalized_text)
+    first_line = normalized_text.splitlines()[0].rstrip() if normalized_text else ""
+    markers = PAGE_MARKER_LINE.findall(normalized_text)
     expected_numbers = list(range(start_page, end_page + 1))
     actual_numbers = [int(marker) for marker in markers]
     expected_first_line = f"--- Page {start_page} ---"
@@ -65,7 +66,8 @@ def save_validated_chunk(output_text, part_info, progress_path, raw_file_path) -
     tracked_chunk = find_progress_chunk(progress_data, part_info["part"])
     output_filename = f"part_{part_info['part']}_output.md"
     output_path = os.path.join(os.path.dirname(progress_path), output_filename)
-    write_text_atomic(output_path, output_text)
+    # A BOM kept here would land mid-document once parts are merged.
+    write_text_atomic(output_path, output_text.removeprefix("﻿"))
     tracked_chunk["status"] = "completed"
     tracked_chunk["output_file"] = output_filename
     write_json_atomic(progress_path, progress_data)
@@ -138,6 +140,17 @@ def validate_tracked_part(part_num, chunk_map, progress_path, output_dir):
     return "failed"
 
 
+def mark_part_failed(progress_path, part_num) -> None:
+    """Record a failure so the recovery protocol re-extracts the part."""
+    try:
+        with open(progress_path, "r", encoding="utf-8") as file_handle:
+            progress_data = json.load(file_handle)
+        find_progress_chunk(progress_data, part_num)["status"] = "failed"
+        write_json_atomic(progress_path, progress_data)
+    except (OSError, ValueError, KeyError) as error:
+        print(f"[WARN] Part {part_num}: status not saved: {error}", file=sys.stderr)
+
+
 def run_validation(part_nums, progress_path, output_dir):
     """Validate parts and return passed, failed, and skipped counts."""
     if not os.path.exists(progress_path):
@@ -147,10 +160,16 @@ def run_validation(part_nums, progress_path, output_dir):
         progress_data = json.load(f)
 
     chunk_map = {chunk["part"]: chunk for chunk in progress_data["chunks"]}
-    outcomes = [
-        validate_tracked_part(part_num, chunk_map, progress_path, output_dir)
-        for part_num in part_nums
-    ]
+    outcomes = []
+    for part_num in part_nums:
+        try:
+            outcomes.append(
+                validate_tracked_part(part_num, chunk_map, progress_path, output_dir)
+            )
+        except (OSError, ValueError, KeyError) as error:
+            print(f"[FAIL] Part {part_num}: {error}", file=sys.stderr)
+            outcomes.append("failed")
+            mark_part_failed(progress_path, part_num)
     return (
         outcomes.count("passed"),
         outcomes.count("failed"),
@@ -201,7 +220,7 @@ if __name__ == "__main__":
     # Determine which parts to validate
     if args.validate_all:
         if not progress_file.exists():
-            print(f"Error: Progress file not found at {progress_file}")
+            print(f"Error: Progress file not found at {progress_file}", file=sys.stderr)
             sys.exit(1)
         with open(progress_file, "r", encoding="utf-8") as f:
             progress_data = json.load(f)

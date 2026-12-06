@@ -2,8 +2,13 @@
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
+
+# One definition for every script that reads page markers or footnotes.
+PAGE_MARKER_LINE = re.compile(r"^--- Page ([0-9]+) ---[ \t]*\r?$", re.MULTILINE)
+FOOTNOTE_DEFINITION = re.compile(r"^\[\^([^\]\s]+)\]:", re.MULTILINE)
 
 
 def write_json_atomic(path: Path | str, payload: dict) -> None:

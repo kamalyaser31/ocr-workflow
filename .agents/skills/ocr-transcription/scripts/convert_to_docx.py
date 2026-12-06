@@ -1,8 +1,48 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _shared import FOOTNOTE_DEFINITION, PAGE_MARKER_LINE  # noqa: E402
+
+FOOTNOTE_LABEL = re.compile(r"\[\^([^\]\s]+)\]")
+FOOTNOTES_SEPARATOR_LINE = re.compile(r"^--- Footnotes ---[ \t]*$")
+
+
+def scope_page_content(markdown_text: str, page_word: str) -> str:
+    """Turn page markers into headings and scope repeated footnote labels.
+
+    Transcribers number footnotes from 1 on every page; Pandoc keeps only one
+    definition per label, so repeated labels would silently swap note texts.
+    Unique or undefined labels stay untouched, keeping cross-page notes and
+    literal text such as regex classes intact.
+    """
+    definitions = FOOTNOTE_DEFINITION.findall(markdown_text)
+    repeated_labels = {label for label in definitions if definitions.count(label) > 1}
+    page_label = "0"
+    converted_lines = []
+
+    def scoped_label(match: re.Match) -> str:
+        label = match.group(1)
+        if label not in repeated_labels:
+            return match.group(0)
+        return f"[^p{page_label}-{label}]"
+
+    for line in markdown_text.splitlines():
+        marker = PAGE_MARKER_LINE.match(line)
+        if marker:
+            page_label = marker.group(1)
+            converted_lines.extend(["", f"###### {page_word} {page_label}", ""])
+            continue
+        # Word renders the notes as real footnotes, so the separator is noise.
+        if FOOTNOTES_SEPARATOR_LINE.match(line):
+            continue
+        converted_lines.append(FOOTNOTE_LABEL.sub(scoped_label, line))
+    return "\n".join(converted_lines) + "\n"
 
 
 def find_pandoc():
@@ -57,7 +97,7 @@ def has_arabic(md_path: str) -> bool:
 def markdown_to_docx(md_path: str, docx_path: str) -> bool:
     """Converts a Markdown file into a Word Document (.docx) using Pandoc."""
     if not os.path.exists(md_path):
-        print(f"Error: Markdown file not found at {md_path}")
+        print(f"Error: Markdown file not found at {md_path}", file=sys.stderr)
         return False
 
     if os.path.exists(docx_path):
@@ -88,6 +128,20 @@ def markdown_to_docx(md_path: str, docx_path: str) -> bool:
     reference_doc_path = os.path.join(script_dir, "reference.docx")
 
     output_filename = os.path.splitext(os.path.basename(docx_path))[0]
+    with open(md_path, "r", encoding="utf-8-sig") as markdown_file:
+        markdown_text = markdown_file.read()
+    page_word = "صفحة" if contains_arabic else "Page"
+    with tempfile.NamedTemporaryFile(
+        "w",
+        encoding="utf-8",
+        prefix=f".{output_filename}.",
+        suffix=".tmp.md",
+        dir=output_dir or ".",
+        delete=False,
+    ) as prepared_file:
+        prepared_file.write(scope_page_content(markdown_text, page_word))
+    prepared_md_path = prepared_file.name
+
     temporary_file = tempfile.NamedTemporaryFile(
         prefix=f".{output_filename}.",
         suffix=".tmp.docx",
@@ -99,7 +153,7 @@ def markdown_to_docx(md_path: str, docx_path: str) -> bool:
 
     pandoc_command = [
         pandoc_bin,
-        md_path,
+        prepared_md_path,
         "-o",
         temp_docx_path,
         "-f",
@@ -125,7 +179,8 @@ def markdown_to_docx(md_path: str, docx_path: str) -> bool:
         if completed_process.returncode != 0:
             print(
                 f"Pandoc error (Code {completed_process.returncode}): "
-                f"{completed_process.stderr}"
+                f"{completed_process.stderr}",
+                file=sys.stderr,
             )
             return False
         if not os.path.exists(temp_docx_path):
@@ -141,14 +196,15 @@ def markdown_to_docx(md_path: str, docx_path: str) -> bool:
         print(f"Error executing Pandoc conversion: {error}", file=sys.stderr)
         return False
     finally:
-        if os.path.exists(temp_docx_path):
-            try:
-                os.remove(temp_docx_path)
-            except OSError as cleanup_error:
-                print(
-                    f"Warning: Failed to remove temporary DOCX: {cleanup_error}",
-                    file=sys.stderr,
-                )
+        for temporary_path in (temp_docx_path, prepared_md_path):
+            if os.path.exists(temporary_path):
+                try:
+                    os.remove(temporary_path)
+                except OSError as cleanup_error:
+                    print(
+                        f"Warning: Failed to remove temporary file: {cleanup_error}",
+                        file=sys.stderr,
+                    )
 
 
 if __name__ == "__main__":
@@ -167,5 +223,9 @@ if __name__ == "__main__":
     parser.add_argument("output_docx", help="Path to the output Word Document (.docx).")
 
     args = parser.parse_args()
-    success = markdown_to_docx(args.input_md, args.output_docx)
+    try:
+        success = markdown_to_docx(args.input_md, args.output_docx)
+    except (FileExistsError, OSError, UnicodeDecodeError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        success = False
     sys.exit(0 if success else 1)

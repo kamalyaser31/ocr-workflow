@@ -7,6 +7,7 @@ from pathlib import Path, PureWindowsPath
 # Ensure local scripts directory is in sys.path for importing _shared
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _shared import write_text_atomic  # noqa: E402
+from _quality import build_report  # noqa: E402
 
 SUPPORTED_IMAGE_EXTENSIONS = {".jpg", ".png"}
 
@@ -165,6 +166,9 @@ def execute_merge(progress_file: Path, output_name_override=None) -> bool:
     project_root = progress_file.parent.parent
     final_path = resolve_final_output(project_root, final_name)
     merge_part_files(part_paths, final_path)
+    print("\nQuality report:")
+    print("\n".join(build_report(final_path.read_text(encoding="utf-8"))))
+    print()
     cleanup_completed_run(
         progress_file,
         progress_data,
