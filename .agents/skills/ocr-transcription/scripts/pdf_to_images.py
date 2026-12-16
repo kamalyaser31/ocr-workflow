@@ -170,6 +170,8 @@ def load_image_progress(
         ) from error
     if not isinstance(state, dict):
         raise RuntimeError(f"Existing progress file is invalid: {progress_file}")
+    # Runs started before color_mode was recorded were always RGB.
+    state.setdefault("color_mode", COLOR_MODE_RGB)
 
     expected_state = new_image_progress(request, total_pages)
     invariant_fields = (

@@ -881,6 +881,27 @@ def test_pdf_to_images_rejects_color_mode_mismatch() -> None:
     in_temporary_project(scenario)
 
 
+def test_pdf_to_images_resumes_state_without_color_mode_as_rgb() -> None:
+    def scenario(project_dir: Path) -> None:
+        pdf_path = project_dir / "book.pdf"
+        create_pdf(pdf_path, 1)
+        request = image_render_request(project_dir, pdf_path, [1])
+        pdf_to_images_module.render_images(request)
+        progress_path = request.parts_dir / "progress.json"
+        legacy_state = json.loads(progress_path.read_text(encoding="utf-8"))
+        del legacy_state["color_mode"]
+        progress_path.write_text(json.dumps(legacy_state), encoding="utf-8")
+
+        pdf_to_images_module.render_images(request)
+        gray_request = image_render_request(project_dir, pdf_path, [1], grayscale=True)
+        assert_raises(
+            RuntimeError,
+            lambda: pdf_to_images_module.render_images(gray_request),
+        )
+
+    in_temporary_project(scenario)
+
+
 TESTS = [
     test_page_ranges_keep_only_document_intersection,
     test_invalid_selection_creates_no_workspace,
@@ -890,6 +911,7 @@ TESTS = [
     test_pdf_to_images_renders_fixed_jpegs_and_resumes,
     test_pdf_to_images_grayscale_renders_and_resumes,
     test_pdf_to_images_rejects_color_mode_mismatch,
+    test_pdf_to_images_resumes_state_without_color_mode_as_rgb,
     test_pdf_to_images_caps_long_edge_without_changing_aspect_ratio,
     test_full_page_scan_prevents_upscale_and_preserves_overlay,
     test_external_pdf_image_outputs_stay_in_cwd,
