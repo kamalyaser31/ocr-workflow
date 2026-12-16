@@ -23,6 +23,8 @@ FULL_PAGE_IMAGE_COVERAGE = 0.9
 IMAGE_EXTENSION = ".jpg"
 IMAGE_FORMAT = "JPEG"
 JPEG_QUALITY = 92
+COLOR_MODE_RGB = "RGB"
+COLOR_MODE_GRAYSCALE = "L"
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,12 @@ class ImageRenderRequest:
     pages: tuple[int, ...]
     pages_str: str | None = None
     pages_per_file: int = 20
+    grayscale: bool = False
+
+
+def color_mode_for(grayscale: bool) -> str:
+    """Return the Pillow image mode for the requested color setting."""
+    return COLOR_MODE_GRAYSCALE if grayscale else COLOR_MODE_RGB
 
 
 def validate_pdf(input_pdf: Path):
@@ -60,11 +68,13 @@ def image_name(source_stem: str, page_number: int) -> str:
     return f"{source_stem}_p{page_number:03d}{IMAGE_EXTENSION}"
 
 
-def valid_existing_image(path: Path) -> bool:
-    """Check that an existing output is a readable RGB JPEG."""
+def valid_existing_image(path: Path, expected_mode: str = COLOR_MODE_RGB) -> bool:
+    """Check that an existing output is a readable JPEG in the expected mode."""
     try:
         with Image.open(path) as image:
-            matches_contract = image.format == IMAGE_FORMAT and image.mode == "RGB"
+            matches_contract = (
+                image.format == IMAGE_FORMAT and image.mode == expected_mode
+            )
             image.verify()
         return matches_contract
     except (OSError, ValueError):
@@ -82,7 +92,12 @@ def full_page_scan_long_edge(page) -> int | None:
     return max(qualifying_edges, default=None)
 
 
-def render_page(document, page_number: int, output_path: Path) -> None:
+def render_page(
+    document,
+    page_number: int,
+    output_path: Path,
+    grayscale: bool = False,
+) -> None:
     """Render one complete 1-based PDF page to the bounded JPEG contract."""
     page = document[page_number - 1]
     longest_page_edge = max(page.rect.width, page.rect.height)
@@ -94,18 +109,21 @@ def render_page(document, page_number: int, output_path: Path) -> None:
     zoom = min(RENDER_DPI / 72, long_edge_limit / longest_page_edge)
     rendered_dpi = round(zoom * 72)
     matrix = fitz.Matrix(zoom, zoom)
+    colorspace = fitz.csGRAY if grayscale else fitz.csRGB
+    mode = color_mode_for(grayscale)
     pix = page.get_pixmap(
-        matrix=matrix, colorspace=fitz.csRGB, alpha=False, annots=True
+        matrix=matrix, colorspace=colorspace, alpha=False, annots=True
     )
-    with Image.frombytes("RGB", (pix.width, pix.height), pix.samples) as image:
-        image.save(
-            output_path,
-            format=IMAGE_FORMAT,
-            quality=JPEG_QUALITY,
-            optimize=True,
-            subsampling=0,
-            dpi=(rendered_dpi, rendered_dpi),
-        )
+    save_kwargs = {
+        "format": IMAGE_FORMAT,
+        "quality": JPEG_QUALITY,
+        "optimize": True,
+        "dpi": (rendered_dpi, rendered_dpi),
+    }
+    if not grayscale:
+        save_kwargs["subsampling"] = 0
+    with Image.frombytes(mode, (pix.width, pix.height), pix.samples) as image:
+        image.save(output_path, **save_kwargs)
 
 
 def get_page_chunk_dir(
@@ -152,6 +170,8 @@ def load_image_progress(
         ) from error
     if not isinstance(state, dict):
         raise RuntimeError(f"Existing progress file is invalid: {progress_file}")
+    # Runs started before color_mode was recorded were always RGB.
+    state.setdefault("color_mode", COLOR_MODE_RGB)
 
     expected_state = new_image_progress(request, total_pages)
     invariant_fields = (
@@ -163,6 +183,7 @@ def load_image_progress(
         "image_extension",
         "image_format",
         "jpeg_quality",
+        "color_mode",
         "total_pages",
         "total_selected_pages",
         "is_page_selection",
@@ -215,6 +236,7 @@ def new_image_progress(request: ImageRenderRequest, total_pages: int) -> dict:
         "image_extension": IMAGE_EXTENSION,
         "image_format": IMAGE_FORMAT,
         "jpeg_quality": JPEG_QUALITY,
+        "color_mode": color_mode_for(request.grayscale),
         "total_pages": total_pages,
         "total_selected_pages": len(request.pages),
         "is_page_selection": bool(request.pages_str),
@@ -267,10 +289,12 @@ def render_images(request: ImageRenderRequest) -> None:
         pages=request.pages,
         pages_str=request.pages_str,
         pages_per_file=request.pages_per_file,
+        grayscale=request.grayscale,
     )
     validate_render_request(request)
     prepare_image_workspace(request)
     progress_file = request.parts_dir / "progress.json"
+    expected_mode = color_mode_for(request.grayscale)
     document, total_pages = validate_pdf(request.input_pdf)
 
     try:
@@ -290,12 +314,12 @@ def render_images(request: ImageRenderRequest) -> None:
             expected_name = image_name(request.input_pdf.stem, page_number)
             output_path = (chunk_dir / expected_name).resolve()
 
-            if valid_existing_image(output_path):
+            if valid_existing_image(output_path, expected_mode):
                 continue
             if output_path.exists():
                 output_path.unlink()
-            render_page(document, page_number, output_path)
-            if not valid_existing_image(output_path):
+            render_page(document, page_number, output_path, grayscale=request.grayscale)
+            if not valid_existing_image(output_path, expected_mode):
                 raise RuntimeError(f"Rendered image failed validation: {output_path}")
             print(f"[{idx}/{len(request.pages)}] Created: {output_path}")
     finally:
@@ -304,7 +328,10 @@ def render_images(request: ImageRenderRequest) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Render complete PDF pages as bounded RGB JPEG images."
+        description=(
+            "Render complete PDF pages as bounded JPEG images "
+            "(RGB by default, or optional grayscale)."
+        )
     )
     parser.add_argument("input_pdf", type=Path, help="Source PDF path.")
     parser.add_argument(
@@ -328,6 +355,11 @@ def main() -> int:
         type=int,
         default=20,
         help="Pages per chunk (default: 20).",
+    )
+    parser.add_argument(
+        "--grayscale",
+        action="store_true",
+        help="Render pages as single-channel grayscale JPEGs instead of RGB.",
     )
     parser.add_argument(
         "--info-only",
@@ -366,6 +398,7 @@ def main() -> int:
             pages=tuple(pages),
             pages_str=args.pages,
             pages_per_file=args.pages_per_file,
+            grayscale=args.grayscale,
         )
         render_images(render_request)
         print(f"Completed: {len(pages)} image(s) in {resolved_dir}")

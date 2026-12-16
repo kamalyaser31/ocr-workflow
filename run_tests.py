@@ -107,6 +107,7 @@ def image_render_request(
     *,
     pages_str: str | None = None,
     pages_per_file: int = 20,
+    grayscale: bool = False,
 ):
     """Build a real image-render request for a temporary project."""
     return pdf_to_images_module.ImageRenderRequest(
@@ -116,6 +117,7 @@ def image_render_request(
         pages=tuple(pages),
         pages_str=pages_str,
         pages_per_file=pages_per_file,
+        grayscale=grayscale,
     )
 
 
@@ -249,6 +251,7 @@ def test_pdf_to_images_renders_fixed_jpegs_and_resumes() -> None:
         assert progress["image_extension"] == ".jpg"
         assert progress["image_format"] == "JPEG"
         assert progress["jpeg_quality"] == 92
+        assert progress["color_mode"] == "RGB"
         assert "project_root" not in progress
         assert progress["total_selected_pages"] == 3
         pdf_to_images_module.render_images(request)
@@ -812,6 +815,93 @@ def test_merge_prints_quality_report_and_completes() -> None:
     in_temporary_project(scenario)
 
 
+def test_pdf_to_images_grayscale_renders_and_resumes() -> None:
+    def scenario(project_dir: Path) -> None:
+        pdf_path = project_dir / "mono.pdf"
+        create_pdf(pdf_path, 2, width=73, height=72)
+
+        first_run = run_script(
+            "pdf_to_images.py",
+            [str(pdf_path), "--grayscale"],
+            project_dir,
+        )
+        assert first_run.returncode == 0, first_run.stderr
+
+        image_paths = sorted((project_dir / "output_images").glob("chunk_*/*.jpg"))
+        assert len(image_paths) == 2
+        for image_path in image_paths:
+            with Image.open(image_path) as image:
+                assert image.format == "JPEG"
+                assert image.mode == "L"
+
+        first_bytes = [path.read_bytes() for path in image_paths]
+        progress = json.loads(
+            (project_dir / "output_parts" / "progress.json").read_text(encoding="utf-8")
+        )
+        assert progress["color_mode"] == "L"
+
+        resumed_run = run_script(
+            "pdf_to_images.py",
+            [str(pdf_path), "--grayscale"],
+            project_dir,
+        )
+        assert resumed_run.returncode == 0, resumed_run.stderr
+        assert [path.read_bytes() for path in image_paths] == first_bytes
+
+    in_temporary_project(scenario)
+
+
+def test_pdf_to_images_rejects_color_mode_mismatch() -> None:
+    def scenario(project_dir: Path) -> None:
+        pdf_path = project_dir / "book.pdf"
+        create_pdf(pdf_path, 1)
+
+        for case_name, initial_gray, second_gray in (
+            ("rgb_then_gray", False, True),
+            ("gray_then_rgb", True, False),
+        ):
+            case_dir = project_dir / case_name
+            case_dir.mkdir()
+            first_request = image_render_request(
+                case_dir, pdf_path, [1], grayscale=initial_gray
+            )
+            pdf_to_images_module.render_images(first_request)
+            progress_path = first_request.parts_dir / "progress.json"
+            original_state = progress_path.read_text(encoding="utf-8")
+
+            mismatched_request = image_render_request(
+                case_dir, pdf_path, [1], grayscale=second_gray
+            )
+            assert_raises(
+                RuntimeError,
+                lambda req=mismatched_request: pdf_to_images_module.render_images(req),
+            )
+            assert progress_path.read_text(encoding="utf-8") == original_state
+
+    in_temporary_project(scenario)
+
+
+def test_pdf_to_images_resumes_state_without_color_mode_as_rgb() -> None:
+    def scenario(project_dir: Path) -> None:
+        pdf_path = project_dir / "book.pdf"
+        create_pdf(pdf_path, 1)
+        request = image_render_request(project_dir, pdf_path, [1])
+        pdf_to_images_module.render_images(request)
+        progress_path = request.parts_dir / "progress.json"
+        legacy_state = json.loads(progress_path.read_text(encoding="utf-8"))
+        del legacy_state["color_mode"]
+        progress_path.write_text(json.dumps(legacy_state), encoding="utf-8")
+
+        pdf_to_images_module.render_images(request)
+        gray_request = image_render_request(project_dir, pdf_path, [1], grayscale=True)
+        assert_raises(
+            RuntimeError,
+            lambda: pdf_to_images_module.render_images(gray_request),
+        )
+
+    in_temporary_project(scenario)
+
+
 TESTS = [
     test_page_ranges_keep_only_document_intersection,
     test_invalid_selection_creates_no_workspace,
@@ -819,6 +909,9 @@ TESTS = [
     test_split_writes_canonical_selected_page_state,
     test_external_pdf_split_outputs_stay_in_cwd,
     test_pdf_to_images_renders_fixed_jpegs_and_resumes,
+    test_pdf_to_images_grayscale_renders_and_resumes,
+    test_pdf_to_images_rejects_color_mode_mismatch,
+    test_pdf_to_images_resumes_state_without_color_mode_as_rgb,
     test_pdf_to_images_caps_long_edge_without_changing_aspect_ratio,
     test_full_page_scan_prevents_upscale_and_preserves_overlay,
     test_external_pdf_image_outputs_stay_in_cwd,
