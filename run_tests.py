@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -740,6 +741,97 @@ def test_convert_to_docx_scopes_footnotes_and_page_headings() -> None:
     in_temporary_project(scenario)
 
 
+def convert_to_xml(project_dir: Path, markdown_text: str, *options: str) -> str:
+    """Return the body and note XML that the real conversion produces."""
+    (project_dir / "input.md").write_text(markdown_text, encoding="utf-8")
+    process = run_script(
+        "convert_to_docx.py", ["input.md", "output.docx", *options], project_dir
+    )
+    assert process.returncode == 0, process.stderr
+    docx_path = project_dir / "output.docx"
+    with zipfile.ZipFile(docx_path) as docx_archive:
+        parts = [
+            docx_archive.read(f"word/{name}.xml").decode("utf-8")
+            for name in ("document", "footnotes")
+        ]
+    docx_path.unlink()
+    return "".join(parts)
+
+
+def run_properties(document_xml: str, text: str) -> str:
+    """Return the formatting of the run that holds the text."""
+    for run in re.findall(r"<w:r>.*?</w:r>", document_xml, re.DOTALL):
+        if text in "".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", run)):
+            return run
+    raise AssertionError(f"No single run holds {text!r}")
+
+
+def test_word_keeps_structure_without_blank_lines() -> None:
+    if convert_to_docx_module.find_pandoc() is None:
+        return
+
+    def scenario(project_dir: Path) -> None:
+        def convert(markdown_text: str) -> str:
+            return convert_to_xml(project_dir, markdown_text)
+
+        assert 'w:val="Heading2"' in convert("نص\n## عنوان")
+        assert convert("الخيارات:\n- أ\n- ب").count("<w:numPr>") == 2
+        for lines in ("صدر * عجز\nصدر * عجز", "١- أول\n٢- ثان", "المؤلف\nالناشر"):
+            assert convert(lines).count("<w:br />") == 1
+        assert "<w:numPr>" not in convert("(1) رواه مسلم.\n\n(2) رواه البخاري.")
+        assert "1961. ثم سافر" in re.sub("<[^>]+>", "", convert("ولد\n1961. ثم سافر"))
+        assert "Heading" not in convert("نص\n---\nنص\n=\nنص")
+
+        table_xml = convert("نص:\n| أ | ب |\n| --- | --- |\n| ج<br>د | هـ |")
+        assert table_xml.count("<w:tr>") == 2
+        assert table_xml.count("<w:br />") == 1
+
+        assert "زائد" in convert("| أ | ب |\n| --- | --- |\n| ج | د | زائد |")
+
+        note_xml = convert('كلمة[^p1-1] "نص"...\n[^p1-1]: في الأصل: كلم')
+        assert note_xml.count("<w:footnoteReference ") == 1
+        assert '"نص"...' in re.sub("<[^>]+>", "", note_xml).replace("&quot;", '"')
+
+        unlinked_xml = convert("نص\n[^p1-1]: حاشية بلا إحالة")
+        assert "حاشية بلا إحالة" in unlinked_xml
+
+        # Both spellings look alike, but NFC would replace the first.
+        exact_text = "ٱلض\u0651\u064e\u0627\u0653ل\u0651\u0650ينَ"
+        assert exact_text in convert(f"﴿{exact_text}﴾")
+
+        numbering_xml = convert("3. ثالث\n4. رابع\n7. سابع")
+        assert len(set(re.findall(r'<w:numId w:val="(\d+)"', numbering_xml))) == 2
+
+    in_temporary_project(scenario)
+
+
+def test_word_direction_and_languages_follow_the_text() -> None:
+    if convert_to_docx_module.find_pandoc() is None:
+        return
+
+    def scenario(project_dir: Path) -> None:
+        table = "\n\n| أ | ب |\n| --- | --- |\n| ج | د |\n"
+        english = "--- Page 1 ---\nThe Prophet ﷺ taught us about الصلاة every day."
+        english_xml = convert_to_xml(project_dir, english + table)
+        assert "Page 1" in re.sub("<[^>]+>", "", english_xml)
+        assert "<w:rtl />" in run_properties(english_xml, "الصلاة")
+        assert "<w:rtl />" not in run_properties(english_xml, "taught")
+        assert "<w:bidiVisual />" not in english_xml
+
+        arabic = "--- Page 1 ---\nهذا درس في التعلم العميق و(Deep Learning) وتطبيقاته."
+        arabic_xml = convert_to_xml(project_dir, arabic + table, "--lang", "de-DE")
+        assert "صفحة 1" in re.sub("<[^>]+>", "", arabic_xml)
+        assert "<w:bidiVisual />" in arabic_xml
+        latin_run = run_properties(arabic_xml, "Learning")
+        assert 'w:val="de-DE"' in latin_run and "<w:rtl />" not in latin_run
+        assert "<w:rtl />" in run_properties(arabic_xml, "وتطبيقاته")
+
+        forced_xml = convert_to_xml(project_dir, english, "--dir", "rtl")
+        assert "صفحة 1" in re.sub("<[^>]+>", "", forced_xml)
+
+    in_temporary_project(scenario)
+
+
 def test_split_opens_owner_password_pdf_and_rejects_user_password() -> None:
     def scenario(project_dir: Path) -> None:
         for name, user_password in (("restricted.pdf", ""), ("locked.pdf", "x")):
@@ -1085,6 +1177,8 @@ TESTS = [
     test_mixed_heading_forms_are_reported_with_pages,
     test_book_decisions_survive_until_cleanup,
     test_merge_prints_decisions_before_deleting_them,
+    test_word_keeps_structure_without_blank_lines,
+    test_word_direction_and_languages_follow_the_text,
 ]
 
 
