@@ -5,12 +5,20 @@ Helper module called by merge_parts.py; it reports and never edits.
 
 import re
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _shared import FOOTNOTE_DEFINITION, PAGE_MARKER_LINE  # noqa: E402
 
 FOOTNOTE_REFERENCE = re.compile(r"\[\^([^\]\s]+)\](?!:)")
+BOOK_HEADING = re.compile(r"^(#{1,5})[ \t]+(.+?)[ \t]*$")
+BOLD_LINE = re.compile(r"^\*\*([^*]+)\*\*:?(?:\[\^[^\]\s]+\])?[ \t]*$")
+ARABIC_DIACRITICS = re.compile(r"[\u064b-\u0652\u0640]")
+HEADING_NOISE = re.compile(r"(?:\[\^[^\]]+\]|[\W\d_])+")
+BOLD_FORM = "سطر عريض"
+# Below this, two forms are more likely two different headings.
+MIN_HEADING_OCCURRENCES = 3
 QURAN_BRACKET = re.compile("[﴿﴾]")
 PAGE_TAGS = {
     "blank": "[صفحة فارغة فعلياً",
@@ -102,6 +110,42 @@ def find_unbalanced_quran_pages(pages: list[tuple[int, str]]) -> list[int]:
     return sorted(unbalanced)
 
 
+def heading_key(heading_text: str) -> str:
+    """Reduce a heading to its letters, ignoring numbers and diacritics."""
+    bare_text = ARABIC_DIACRITICS.sub("", heading_text)
+    return HEADING_NOISE.sub(" ", bare_text).strip().casefold()
+
+
+def find_mixed_headings(pages: list[tuple[int, str]]) -> list[str]:
+    """Describe headings that repeat in more than one written form."""
+    form_pages = defaultdict(lambda: defaultdict(list))
+    printed_text = {}
+    for page_number, page_body in pages:
+        for line in page_body.splitlines():
+            if heading := BOOK_HEADING.match(line):
+                form, text = heading.groups()
+            elif bold_line := BOLD_LINE.match(line):
+                form, text = BOLD_FORM, bold_line.group(1)
+            else:
+                continue
+            if key := heading_key(text):
+                form_pages[key][form].append(page_number)
+                printed_text.setdefault(key, text.strip("*: "))
+    descriptions = []
+    for key, forms in form_pages.items():
+        occurrences = sum(len(numbers) for numbers in forms.values())
+        if len(forms) < 2 or occurrences < MIN_HEADING_OCCURRENCES:
+            continue
+        ranked = sorted(forms.items(), key=lambda item: -len(item[1]))
+        main_form, main_pages = ranked[0]
+        details = [f"{main_form} ({len(main_pages)})"]
+        for form, numbers in ranked[1:]:
+            listed = ", ".join(str(number) for number in numbers)
+            details.append(f"{form} ({len(numbers)}): {listed}")
+        descriptions.append(f"- {printed_text[key]}: {'؛ '.join(details)}")
+    return descriptions
+
+
 def group_pages_by_issue(pages: list[tuple[int, str]]) -> dict[str, list[int]]:
     """Return the page numbers found for every known issue."""
     pages_by_issue = {key: [] for key in ISSUE_LABELS}
@@ -130,6 +174,10 @@ def build_report(markdown_text: str) -> list[str]:
         if page_numbers:
             listed = ", ".join(str(number) for number in page_numbers)
             lines.append(f"{label} ({len(page_numbers)}): {listed}")
+    mixed_headings = find_mixed_headings(pages)
+    if mixed_headings:
+        lines.append(f"عناوين كُتبت بأكثر من صورة ({len(mixed_headings)}):")
+        lines.extend(mixed_headings)
     if len(lines) == 1:
         lines.append("لا ملاحظات.")
     return lines
