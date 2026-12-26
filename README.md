@@ -95,8 +95,8 @@ $env:PYTHONIOENCODING="utf-8"; python -B run_tests.py
 - **[splitt_pdf.py](.agents/skills/ocr-transcription/scripts/splitt_pdf.py)**: يحلل نطاق الصفحات ويقسمها إلى أجزاء خامة، ويستورد أدوات التحليل من `_shared.py`.
 - **[pdf_to_images.py](.agents/skills/ocr-transcription/scripts/pdf_to_images.py)**: يصيّر صفحات PDF المحددة كاملة إلى صور JPEG مستقلة (ملونة `RGB` افتراضياً أو بتدرج رمادي اختياري `--grayscale`) مجزأة بحسب الأجزاء، قابلة للاستئناف عبر `PyMuPDF` (`fitz`) بحد أقصى **200 DPI و2400 بكسل لأطول ضلع وجودة 92**، ويمنع تكبير صورة المسح المهيمنة، ومربوطة بملف المتابعة الموحد `output_parts/progress.json`.
 - **[_shared.py](.agents/skills/ocr-transcription/scripts/_shared.py)**: يحتوي على أدوات الإدخال والإخراج الموحدة ومحلل النطاقات المتسامح المشترك ودوال التجزئة لمنع تكرار الشيفرات.
-- **[validate_chunk.py](.agents/skills/ocr-transcription/scripts/validate_chunk.py)**: يفحص مطابقة الصفحات المستخلصة وواصماتها للحدود المعينة في سجل المتابعة.
-- **[merge_parts.py](.agents/skills/ocr-transcription/scripts/merge_parts.py)**: يتحقق من اكتمال ملفات الأجزاء ويدمجها في ملف Markdown واحد بمجلد `md/`.
+- **[validate_chunk.py](.agents/skills/ocr-transcription/scripts/validate_chunk.py)**: يفحص مطابقة الصفحات المستخلصة وواصماتها للحدود المعينة في سجل المتابعة، ويرفض الصفحة التي لا نص فيها ولا وسم.
+- **[merge_parts.py](.agents/skills/ocr-transcription/scripts/merge_parts.py)**: يتحقق من اكتمال ملفات الأجزاء ويدمجها في ملف Markdown واحد بمجلد `md/`. ويُبقي الصور والأجزاء إن ذكر تقرير الجودة صفحات تحتاج إلى مراجعة، ثم يحذفها بالخيار `--clean`.
 - **[_quality.py](.agents/skills/ocr-transcription/scripts/_quality.py)**: وحدة مساعدة يستدعيها سكربت الدمج، فيطبع قائمة مراجعة حتمية مرتبة بأرقام الصفحات، دون أن يعدل الملف.
 - **[convert_to_docx.py](.agents/skills/ocr-transcription/scripts/convert_to_docx.py)**: يستدعي Pandoc ويحقن معاملات اتجاه اللغة لإنشاء مستند Word منسق بمجلد `word/`.
 - **[transcription_rules.md](.agents/skills/ocr-transcription/references/transcription_rules.md)**: يضبط ميثاق النسخ والتدقيق وتخريج التلف وقواعد مناقلة الملفات.

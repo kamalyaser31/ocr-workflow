@@ -7,6 +7,7 @@ from pathlib import Path
 
 # Ensure local scripts directory is in sys.path for importing _shared
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _quality import split_pages  # noqa: E402
 from _shared import (  # noqa: E402
     PAGE_MARKER_LINE,
     write_json_atomic,
@@ -37,6 +38,11 @@ def _check_page_markers(output_text: str, start_page: int, end_page: int):
     )
 
 
+def find_empty_pages(output_text: str) -> list[int]:
+    """Return pages holding neither text nor an explanatory tag."""
+    return [number for number, body in split_pages(output_text) if not body.strip()]
+
+
 def find_progress_chunk(progress_data: dict, part_num: int) -> dict:
     """Return the tracked chunk or fail rather than update unrelated state."""
     for chunk in progress_data["chunks"]:
@@ -57,6 +63,18 @@ def save_failed_validation(
         f"{found_count} / Expected: {expected_count}"
     )
     print(f"Numbers found: {found_numbers} / Expected: {expected_numbers}")
+
+
+def save_empty_page_failure(
+    progress_path, progress_data, part_num, empty_pages
+) -> None:
+    """Persist a failure caused only by pages without text or a tag."""
+    find_progress_chunk(progress_data, part_num)["status"] = "failed"
+    write_json_atomic(progress_path, progress_data)
+    print(
+        f"Chunk {part_num} failed validation. "
+        f"Pages with neither text nor a tag: {empty_pages}"
+    )
 
 
 def save_validated_chunk(output_text, part_info, progress_path, raw_file_path) -> None:
@@ -93,6 +111,12 @@ def validate_chunk(output_text, part_info, progress_path, output_file_path):
             progress_data,
             part_info,
             marker_check,
+        )
+        return False
+    empty_pages = find_empty_pages(output_text)
+    if empty_pages:
+        save_empty_page_failure(
+            progress_path, progress_data, part_info["part"], empty_pages
         )
         return False
     save_validated_chunk(output_text, part_info, progress_path, output_file_path)
@@ -183,7 +207,7 @@ if __name__ == "__main__":
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
     parser = argparse.ArgumentParser(
-        description="Validate chunk page markers against progress.json."
+        description="Validate chunk page markers and reject empty pages."
     )
     parser.add_argument(
         "parts",

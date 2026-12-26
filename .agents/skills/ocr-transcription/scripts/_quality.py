@@ -27,6 +27,13 @@ ISSUE_LABELS = {
     "unbalanced_quran_brackets": "أقواس قرآنية غير متزنة",
     "nonstandard_characters": "حروف غير قياسية (ک ی ﬁ ﬂ)",
 }
+# Issues that can only be settled against the source page.
+SOURCE_REVIEW_ISSUES = (
+    "untagged_empty",
+    "undefined_footnote",
+    "unused_footnote",
+    "unbalanced_quran_brackets",
+)
 
 
 def split_pages(markdown_text: str) -> list[tuple[int, str]]:
@@ -51,11 +58,49 @@ def inspect_page(page_body: str) -> list[str]:
         issues.append("undefined_footnote")
     if definitions - references:
         issues.append("unused_footnote")
-    if page_body.count("﴿") != page_body.count("﴾"):
-        issues.append("unbalanced_quran_brackets")
     if any(character in page_body for character in NONSTANDARD_CHARACTERS):
         issues.append("nonstandard_characters")
     return issues
+
+
+def find_unbalanced_quran_pages(pages: list[tuple[int, str]]) -> list[int]:
+    """Return unbalanced pages, allowing one verse to span two pages."""
+    unbalanced = []
+    open_verse_page = None
+    for page_number, page_body in pages:
+        balance = page_body.count("﴿") - page_body.count("﴾")
+        if open_verse_page is not None:
+            closes_open_verse = page_body.find("﴾") != -1 and (
+                "﴿" not in page_body or page_body.find("﴾") < page_body.find("﴿")
+            )
+            if closes_open_verse:
+                balance += 1
+            else:
+                unbalanced.append(open_verse_page)
+            open_verse_page = None
+        if balance == 1 and page_body.rfind("﴿") > page_body.rfind("﴾"):
+            open_verse_page = page_number
+        elif balance != 0:
+            unbalanced.append(page_number)
+    if open_verse_page is not None:
+        unbalanced.append(open_verse_page)
+    return unbalanced
+
+
+def group_pages_by_issue(pages: list[tuple[int, str]]) -> dict[str, list[int]]:
+    """Return the page numbers found for every known issue."""
+    pages_by_issue = {key: [] for key in ISSUE_LABELS}
+    for page_number, page_body in pages:
+        for issue in inspect_page(page_body):
+            pages_by_issue[issue].append(page_number)
+    pages_by_issue["unbalanced_quran_brackets"] = find_unbalanced_quran_pages(pages)
+    return pages_by_issue
+
+
+def needs_source_review(markdown_text: str) -> bool:
+    """Tell whether any reported page must be checked against its source."""
+    pages_by_issue = group_pages_by_issue(split_pages(markdown_text))
+    return any(pages_by_issue[key] for key in SOURCE_REVIEW_ISSUES)
 
 
 def build_report(markdown_text: str) -> list[str]:
@@ -63,10 +108,7 @@ def build_report(markdown_text: str) -> list[str]:
     pages = split_pages(markdown_text)
     if not pages:
         return ["لم يوجد في الملف أي واصم صفحة."]
-    pages_by_issue = {key: [] for key in ISSUE_LABELS}
-    for page_number, page_body in pages:
-        for issue in inspect_page(page_body):
-            pages_by_issue[issue].append(page_number)
+    pages_by_issue = group_pages_by_issue(pages)
     lines = [f"عدد الصفحات: {len(pages)}"]
     for key, label in ISSUE_LABELS.items():
         page_numbers = pages_by_issue[key]

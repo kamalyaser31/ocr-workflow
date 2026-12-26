@@ -27,6 +27,7 @@ def load_script(module_name: str, filename: str):
 split_pdf_module = load_script("split_pdf_module", "splitt_pdf.py")
 validate_chunk_module = load_script("validate_chunk_module", "validate_chunk.py")
 merge_parts_module = load_script("merge_parts_module", "merge_parts.py")
+quality_module = load_script("quality_module", "_quality.py")
 pdf_to_images_module = load_script("pdf_to_images_module", "pdf_to_images.py")
 convert_to_docx_module = load_script("convert_to_docx_module", "convert_to_docx.py")
 
@@ -784,7 +785,7 @@ def test_validation_isolates_unreadable_part_and_trims_marker_spaces() -> None:
     in_temporary_project(scenario)
 
 
-def test_merge_prints_quality_report_and_completes() -> None:
+def test_merge_reports_issues_and_keeps_files_until_clean() -> None:
     def scenario(project_dir: Path) -> None:
         output_dir = project_dir / "output_parts"
         output_dir.mkdir()
@@ -800,17 +801,84 @@ def test_merge_prints_quality_report_and_completes() -> None:
             (output_dir / chunk["output_file"]).write_text(
                 f"--- Page {chunk['start_page']} ---\n{body}", encoding="utf-8"
             )
-        completed_process = run_script("merge_parts.py", [], project_dir)
+        completed_process = run_script(
+            "merge_parts.py", ["--output-name", "renamed.md"], project_dir
+        )
         report = completed_process.stdout
         assert completed_process.returncode == 0
-        assert (project_dir / "md" / "book.md").is_file()
-        assert not (output_dir / "progress.json").exists()
+        assert (project_dir / "md" / "renamed.md").is_file()
         assert "عدد الصفحات: 4" in report
         assert "صفحات بلا نص ولا وسم (1): 2" in report
         assert "صفحات فيها نص غير مقروء (1): 4" in report
         assert "حواش مُحال إليها بلا تعريف (1): 3" in report
         assert "أقواس قرآنية غير متزنة (1): 3" in report
         assert "(ک ی ﬁ ﬂ) (1): 3" in report
+        assert (output_dir / "progress.json").is_file()
+        assert (output_dir / "part_2_output.md").is_file()
+
+        cleaned_process = run_script("merge_parts.py", ["--clean"], project_dir)
+        assert cleaned_process.returncode == 0
+        assert (project_dir / "md" / "renamed.md").is_file()
+        assert not list(output_dir.iterdir())
+
+    in_temporary_project(scenario)
+
+
+def test_clean_refuses_run_that_was_not_merged() -> None:
+    def scenario(project_dir: Path) -> None:
+        output_dir = project_dir / "output_parts"
+        output_dir.mkdir()
+        progress_path = output_dir / "progress.json"
+        write_progress(progress_path, [completed_chunk(1, 1)])
+        part_path = output_dir / "part_1_output.md"
+        part_path.write_text("--- Page 1 ---\nText", encoding="utf-8")
+        older_file = project_dir / "md" / "book.md"
+        older_file.parent.mkdir()
+        older_file.write_text("unrelated", encoding="utf-8")
+
+        assert merge_parts_module.merge_parts(str(progress_path)) is False
+        assert merge_parts_module.merge_parts(str(progress_path), None, True) is False
+        assert part_path.is_file()
+        assert progress_path.is_file()
+
+    in_temporary_project(scenario)
+
+
+def test_verse_spanning_two_pages_is_not_reported() -> None:
+    def unbalanced_pages(*page_bodies: str) -> list[int]:
+        return quality_module.find_unbalanced_quran_pages(
+            list(enumerate(page_bodies, start=1))
+        )
+
+    assert unbalanced_pages("متن ﴿أول الآية", "آخرها﴾ متن ﴿آية﴾") == []
+    assert unbalanced_pages("﴿أ", "ب﴾ ثم ﴿ج", "د﴾") == []
+    assert unbalanced_pages("﴿أول الآية", "متن بلا قوس") == [1]
+    assert unbalanced_pages("متن", "زائد﴾") == [2]
+    assert unbalanced_pages("﴿آية ﴿أخرى﴾ متن") == [1]
+
+
+def test_validation_rejects_untagged_empty_page() -> None:
+    def scenario(project_dir: Path) -> None:
+        output_dir = project_dir / "output_parts"
+        output_dir.mkdir()
+        progress_path = output_dir / "progress.json"
+        chunk = completed_chunk(1, 1)
+        chunk.update(end_page=2, status="pending", output_file="")
+        write_progress(progress_path, [chunk])
+        temp_path = output_dir / "part_1_temp.md"
+        temp_path.write_text("--- Page 1 ---\nنص\n--- Page 2 ---\n\n", encoding="utf-8")
+
+        failed_process = run_script("validate_chunk.py", ["1"], project_dir)
+        assert failed_process.returncode == 1
+        assert "neither text nor a tag: [2]" in failed_process.stdout
+        assert temp_path.is_file()
+
+        temp_path.write_text(
+            "--- Page 1 ---\nنص\n--- Page 2 ---\n[صفحة فارغة فعلياً: فاصلة]",
+            encoding="utf-8",
+        )
+        assert run_script("validate_chunk.py", ["1"], project_dir).returncode == 0
+        assert (output_dir / "part_1_output.md").is_file()
 
     in_temporary_project(scenario)
 
@@ -932,7 +1000,10 @@ TESTS = [
     test_convert_to_docx_scopes_footnotes_and_page_headings,
     test_split_opens_owner_password_pdf_and_rejects_user_password,
     test_validation_isolates_unreadable_part_and_trims_marker_spaces,
-    test_merge_prints_quality_report_and_completes,
+    test_merge_reports_issues_and_keeps_files_until_clean,
+    test_clean_refuses_run_that_was_not_merged,
+    test_verse_spanning_two_pages_is_not_reported,
+    test_validation_rejects_untagged_empty_page,
 ]
 
 
