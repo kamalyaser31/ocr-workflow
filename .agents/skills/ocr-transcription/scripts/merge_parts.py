@@ -7,7 +7,12 @@ from pathlib import Path, PureWindowsPath
 # Ensure local scripts directory is in sys.path for importing _shared
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _shared import write_json_atomic, write_text_atomic  # noqa: E402
-from _quality import build_report, needs_source_review  # noqa: E402
+from _quality import (  # noqa: E402
+    build_report,
+    find_mixed_headings,
+    needs_source_review,
+    split_pages,
+)
 
 SUPPORTED_IMAGE_EXTENSIONS = {".jpg", ".png"}
 # Written by the agent once the user approves the decisions for this book.
@@ -176,6 +181,15 @@ def clean_merged_run(progress_file: Path) -> None:
     cleanup_completed_run(progress_file, progress_data, part_paths)
 
 
+def print_book_decisions(output_parts_dir: Path) -> None:
+    """Show the approved decisions, which cleanup is about to delete."""
+    decisions_path = output_parts_dir / BOOK_DECISIONS_FILENAME
+    if decisions_path.is_file():
+        # The merge is already done, so a bad byte must not fail the run.
+        decisions = decisions_path.read_text(encoding="utf-8-sig", errors="replace")
+        print(f"Book decisions, for unifying the headings above:\n{decisions}\n")
+
+
 def execute_merge(progress_file: Path, output_name_override=None) -> bool:
     """Merge validated parts, then clean up unless pages need review."""
     progress_data = load_merge_state(progress_file)
@@ -199,6 +213,8 @@ def execute_merge(progress_file: Path, output_name_override=None) -> bool:
             "their source, fix the merged file, then rerun with --clean."
         )
     else:
+        if find_mixed_headings(split_pages(merged_text)):
+            print_book_decisions(progress_file.parent)
         cleanup_completed_run(
             progress_file,
             progress_data,

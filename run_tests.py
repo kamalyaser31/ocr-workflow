@@ -870,6 +870,9 @@ def test_mixed_heading_forms_are_reported_with_pages() -> None:
     assert mixed("### تذكّر:\nمتن", "### تذكر", "نص\n**تذكر**", "#### تذكر ٢") == [
         "- تذكّر: ### (2)؛ سطر عريض (1): 3؛ #### (1): 4"
     ]
+    assert mixed("### تذكر", "### تذكر", "**تذكر**[^p3-1]") == [
+        "- تذكر: ### (2)؛ سطر عريض (1): 3"
+    ]
     assert mixed("### تدريب 1", "### تدريب 2", "### تدريب 3") == []
     assert mixed("# الصلاة", "## الصلاة") == []
     assert mixed("## باب الصلاة", "### باب الصيام", "## باب الزكاة") == []
@@ -898,6 +901,29 @@ def test_book_decisions_survive_until_cleanup() -> None:
         assert decisions_path.is_file()
         assert run_script("merge_parts.py", ["--clean"], project_dir).returncode == 0
         assert not list(output_dir.iterdir())
+
+    in_temporary_project(scenario)
+
+
+def test_merge_prints_decisions_before_deleting_them() -> None:
+    def scenario(project_dir: Path) -> None:
+        output_dir = project_dir / "output_parts"
+        output_dir.mkdir()
+        chunk = completed_chunk(1, 1)
+        chunk.update(end_page=3)
+        write_progress(output_dir / "progress.json", [chunk])
+        (output_dir / chunk["output_file"]).write_text(
+            "--- Page 1 ---\n### تذكر\n--- Page 2 ---\n### تذكر\n"
+            "--- Page 3 ---\n**تذكر**",
+            encoding="utf-8",
+        )
+        decisions_path = output_dir / "book_decisions.md"
+        decisions_path.write_text("عنوان الصندوق ###", encoding="utf-8")
+
+        process = run_script("merge_parts.py", [], project_dir)
+        assert process.returncode == 0, process.stderr
+        assert "عنوان الصندوق ###" in process.stdout
+        assert not decisions_path.exists()
 
     in_temporary_project(scenario)
 
@@ -1058,6 +1084,7 @@ TESTS = [
     test_validation_rejects_untagged_empty_page,
     test_mixed_heading_forms_are_reported_with_pages,
     test_book_decisions_survive_until_cleanup,
+    test_merge_prints_decisions_before_deleting_them,
 ]
 
 

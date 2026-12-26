@@ -13,7 +13,7 @@ from _shared import FOOTNOTE_DEFINITION, PAGE_MARKER_LINE  # noqa: E402
 
 FOOTNOTE_REFERENCE = re.compile(r"\[\^([^\]\s]+)\](?!:)")
 BOOK_HEADING = re.compile(r"^(#{1,5})[ \t]+(.+?)[ \t]*$")
-BOLD_LINE = re.compile(r"^\*\*([^*]+)\*\*:?[ \t]*$")
+BOLD_LINE = re.compile(r"^\*\*([^*]+)\*\*:?(?:\[\^[^\]\s]+\])?[ \t]*$")
 ARABIC_DIACRITICS = re.compile(r"[\u064b-\u0652\u0640]")
 HEADING_NOISE = re.compile(r"(?:\[\^[^\]]+\]|[\W\d_])+")
 BOLD_FORM = "سطر عريض"
