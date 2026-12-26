@@ -276,16 +276,73 @@ def test_pdf_to_images_caps_long_edge_without_changing_aspect_ratio() -> None:
     in_temporary_project(scenario)
 
 
+def test_full_page_image_sets_a_readable_page_size() -> None:
+    def scenario(project_dir: Path) -> None:
+        # A small background must not shrink the page printed over it.
+        for image_edge, expected_edge in ((100, 1600), (1800, 1800), (3000, 2400)):
+            image_bytes = BytesIO()
+            Image.new("RGB", (image_edge, image_edge), "white").save(
+                image_bytes, format="JPEG"
+            )
+            output_path = project_dir / f"{image_edge}.jpg"
+            with pdf_to_images_module.fitz.open() as document:
+                page = document.new_page(width=900, height=900)
+                page.insert_image(page.rect, stream=image_bytes.getvalue())
+                pdf_to_images_module.render_page(document, 1, output_path)
+            with Image.open(output_path) as image:
+                assert max(image.size) == expected_edge
+
+    in_temporary_project(scenario)
+
+
+def test_info_only_lists_authored_links_and_bookmarks() -> None:
+    def scenario(project_dir: Path) -> None:
+        fitz = pdf_to_images_module.fitz
+
+        def info(name: str, bookmarks: list, *options: str) -> str:
+            with fitz.open() as document:
+                for page_number in range(1, 11):
+                    page = document.new_page()
+                    page.insert_text((50, 100), "Tanzil site")
+                    advert = {"kind": fitz.LINK_URI, "uri": "http://advert.example"}
+                    page.insert_link({**advert, "from": fitz.Rect(0, 0, 9, 9)})
+                    if page_number == 2:
+                        area = fitz.Rect(45, 85, 130, 105)
+                        page.insert_link(
+                            {**advert, "uri": "https://tanzil.net", "from": area}
+                        )
+                document.set_toc(bookmarks)
+                document.save(project_dir / name)
+            process = run_script(
+                "pdf_to_images.py", [name, "--info-only", *options], project_dir
+            )
+            assert process.returncode == 0, process.stderr
+            assert not (project_dir / "output_parts").exists()
+            return process.stdout
+
+        chapters = [[1, "باب الصلاة", 1], [2, "شروطها", 2], [1, "باب الزكاة", 9]]
+        report = info("book.pdf", chapters)
+        assert "2 | Tanzil site | https://tanzil.net" in report
+        assert "advert.example" not in report
+        assert "2 | 2 | شروطها" in report
+
+        slides = [[1, f"Slide {number}", number] for number in range(1, 11)]
+        assert "Bookmarks" not in info("slides.pdf", slides)
+        assert "Links" not in info("part.pdf", chapters, "--pages", "5-6")
+
+    in_temporary_project(scenario)
+
+
 def test_full_page_scan_prevents_upscale_and_preserves_overlay() -> None:
     def scenario(project_dir: Path) -> None:
         pdf_path = project_dir / "scan.pdf"
         scan_bytes = BytesIO()
-        Image.new("RGB", (100, 100), "white").save(scan_bytes, format="JPEG")
+        Image.new("RGB", (1700, 1700), "white").save(scan_bytes, format="JPEG")
         with pdf_to_images_module.fitz.open() as document:
-            page = document.new_page(width=72, height=72)
+            page = document.new_page(width=1000, height=1000)
             page.insert_image(page.rect, stream=scan_bytes.getvalue())
             page.draw_rect(
-                pdf_to_images_module.fitz.Rect(0, 0, 8, 8),
+                pdf_to_images_module.fitz.Rect(0, 0, 80, 80),
                 color=(0, 0, 0),
                 fill=(0, 0, 0),
                 overlay=True,
@@ -297,7 +354,7 @@ def test_full_page_scan_prevents_upscale_and_preserves_overlay() -> None:
 
         image_path = next(request.output_dir.glob("chunk_*/*.jpg"))
         with Image.open(image_path) as image:
-            assert image.size == (100, 100)
+            assert image.size == (1700, 1700)
             assert sum(image.getpixel((5, 5))) < 100
 
     in_temporary_project(scenario)
@@ -1085,6 +1142,8 @@ TESTS = [
     test_mixed_heading_forms_are_reported_with_pages,
     test_book_decisions_survive_until_cleanup,
     test_merge_prints_decisions_before_deleting_them,
+    test_full_page_image_sets_a_readable_page_size,
+    test_info_only_lists_authored_links_and_bookmarks,
 ]
 
 
