@@ -6,8 +6,8 @@ from pathlib import Path, PureWindowsPath
 
 # Ensure local scripts directory is in sys.path for importing _shared
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _shared import write_text_atomic  # noqa: E402
-from _quality import build_report  # noqa: E402
+from _shared import write_json_atomic, write_text_atomic  # noqa: E402
+from _quality import build_report, needs_source_review  # noqa: E402
 
 SUPPORTED_IMAGE_EXTENSIONS = {".jpg", ".png"}
 
@@ -155,8 +155,26 @@ def load_merge_state(progress_file: Path) -> dict:
     return progress_data
 
 
+def clean_merged_run(progress_file: Path) -> None:
+    """Remove intermediates that a completed merge kept for review."""
+    progress_data = load_merge_state(progress_file)
+    # Only a finished merge records this name, so an unrelated file that
+    # blocked the merge can never pass for its result.
+    merged_name = progress_data.get("merged_file")
+    if not merged_name:
+        raise ValueError("Nothing was cleaned: this run has not been merged.")
+    part_paths = collect_part_paths(progress_data["chunks"], progress_file.parent)
+    output_dir = (progress_file.parent.parent / "md").resolve()
+    final_path = resolve_workspace_file(output_dir, merged_name)
+    if not final_path.is_file():
+        raise FileNotFoundError(
+            f"Nothing was cleaned: the merged file is missing: {final_path}"
+        )
+    cleanup_completed_run(progress_file, progress_data, part_paths)
+
+
 def execute_merge(progress_file: Path, output_name_override=None) -> bool:
-    """Execute a validated merge and cleanup its intermediates."""
+    """Merge validated parts, then clean up unless pages need review."""
     progress_data = load_merge_state(progress_file)
     chunks = progress_data["chunks"]
     part_paths = collect_part_paths(chunks, progress_file.parent)
@@ -167,24 +185,36 @@ def execute_merge(progress_file: Path, output_name_override=None) -> bool:
     final_path = resolve_final_output(project_root, final_name)
     merge_part_files(part_paths, final_path)
     print("\nQuality report:")
-    print("\n".join(build_report(final_path.read_text(encoding="utf-8"))))
+    merged_text = final_path.read_text(encoding="utf-8")
+    print("\n".join(build_report(merged_text)))
     print()
-    cleanup_completed_run(
-        progress_file,
-        progress_data,
-        part_paths,
-    )
+    if needs_source_review(merged_text):
+        progress_data["merged_file"] = final_path.name
+        write_json_atomic(progress_file, progress_data)
+        print(
+            "Intermediate files were kept: check the pages listed above against "
+            "their source, fix the merged file, then rerun with --clean."
+        )
+    else:
+        cleanup_completed_run(
+            progress_file,
+            progress_data,
+            part_paths,
+        )
     print(f"Final merged file written to: '{final_path}'")
     return True
 
 
-def merge_parts(progress_path, final_output_name_override=None):
-    """Merge a complete tracked run without overwriting user files."""
+def merge_parts(progress_path, final_output_name_override=None, clean_only=False):
+    """Merge a complete tracked run, or only clean one kept for review."""
     progress_file = Path(progress_path).resolve()
     if not progress_file.is_file():
         print(f"Error: {progress_file} not found.", file=sys.stderr)
         return False
     try:
+        if clean_only:
+            clean_merged_run(progress_file)
+            return True
         return execute_merge(progress_file, final_output_name_override)
     except (
         FileExistsError,
@@ -219,7 +249,12 @@ if __name__ == "__main__":
         default=None,
         help="Optional final Markdown filename override.",
     )
+    parser.add_argument(
+        "--clean",
+        action="store_true",
+        help="Only remove intermediates kept for review after a merge.",
+    )
     args = parser.parse_args()
 
-    success = merge_parts(args.progress, args.output_name)
+    success = merge_parts(args.progress, args.output_name, args.clean)
     sys.exit(0 if success is not False else 1)
