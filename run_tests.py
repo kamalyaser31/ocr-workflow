@@ -855,6 +855,12 @@ def test_verse_spanning_two_pages_is_not_reported() -> None:
     assert unbalanced_pages("﴿أول الآية", "متن بلا قوس") == [1]
     assert unbalanced_pages("متن", "زائد﴾") == [2]
     assert unbalanced_pages("﴿آية ﴿أخرى﴾ متن") == [1]
+    assert unbalanced_pages("﴿أولى ﴿١٣﴾ ثانية", "تكملتها ﴿١٤﴾ ثالثة﴾") == []
+    assert unbalanced_pages("﴿بلا إغلاق", "﴿آية﴾", "﴿آية﴾") == [1]
+    assert unbalanced_pages("﴾معكوس﴿", "متن") == [1]
+    assert unbalanced_pages("﴿بداية", "نهاية﴾ زائد﴾ ﴿آية", "آخرها﴾") == [2]
+    separate_pages = [(1, "﴿ناقصة"), (10, "زائد﴾")]
+    assert quality_module.find_unbalanced_quran_pages(separate_pages) == [1, 10]
 
 
 def test_mixed_heading_forms_are_reported_with_pages() -> None:
@@ -911,6 +917,13 @@ def test_validation_rejects_untagged_empty_page() -> None:
         assert failed_process.returncode == 1
         assert "neither text nor a tag: [2]" in failed_process.stdout
         assert temp_path.is_file()
+
+        temp_path.write_text(
+            "--- Page 1 ---\n\n--- Page 2 ---\nنص", encoding="utf-8-sig"
+        )
+        bom_process = run_script("validate_chunk.py", ["1"], project_dir)
+        assert bom_process.returncode == 1
+        assert "neither text nor a tag: [1]" in bom_process.stdout
 
         temp_path.write_text(
             "--- Page 1 ---\nنص\n--- Page 2 ---\n[صفحة فارغة فعلياً: فاصلة]",

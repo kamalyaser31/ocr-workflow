@@ -19,6 +19,7 @@ HEADING_NOISE = re.compile(r"(?:\[\^[^\]]+\]|[\W\d_])+")
 BOLD_FORM = "سطر عريض"
 # Below this, two forms are more likely two different headings.
 MIN_HEADING_OCCURRENCES = 3
+QURAN_BRACKET = re.compile("[﴿﴾]")
 PAGE_TAGS = {
     "blank": "[صفحة فارغة فعلياً",
     "missing": "[صفحة مفقودة",
@@ -46,6 +47,8 @@ SOURCE_REVIEW_ISSUES = (
 
 def split_pages(markdown_text: str) -> list[tuple[int, str]]:
     """Return (page number, page body) pairs in document order."""
+    # A BOM would hide the first marker from the line-anchored pattern.
+    markdown_text = markdown_text.removeprefix("\ufeff")
     markers = list(PAGE_MARKER_LINE.finditer(markdown_text))
     pages = []
     for index, marker in enumerate(markers):
@@ -71,28 +74,40 @@ def inspect_page(page_body: str) -> list[str]:
     return issues
 
 
+def scan_quran_brackets(page_body: str, depth: int) -> tuple[int, bool, bool]:
+    """Return final depth, whether it touched zero, and any stray closing."""
+    reached_zero = has_stray_closing = False
+    for bracket in QURAN_BRACKET.findall(page_body):
+        if bracket == "﴿":
+            depth += 1
+        elif depth == 0:
+            has_stray_closing = True
+        else:
+            depth -= 1
+            reached_zero = reached_zero or depth == 0
+    return depth, reached_zero, has_stray_closing
+
+
 def find_unbalanced_quran_pages(pages: list[tuple[int, str]]) -> list[int]:
     """Return unbalanced pages, allowing one verse to span two pages."""
-    unbalanced = []
+    unbalanced = set()
     open_verse_page = None
     for page_number, page_body in pages:
-        balance = page_body.count("﴿") - page_body.count("﴾")
-        if open_verse_page is not None:
-            closes_open_verse = page_body.find("﴾") != -1 and (
-                "﴿" not in page_body or page_body.find("﴾") < page_body.find("﴿")
-            )
-            if closes_open_verse:
-                balance += 1
-            else:
-                unbalanced.append(open_verse_page)
-            open_verse_page = None
-        if balance == 1 and page_body.rfind("﴿") > page_body.rfind("﴾"):
-            open_verse_page = page_number
-        elif balance != 0:
-            unbalanced.append(page_number)
+        depth, closes_open_verse, has_stray_closing = scan_quran_brackets(page_body, 1)
+        follows_open_verse = (
+            open_verse_page is not None and page_number == open_verse_page + 1
+        )
+        if not (follows_open_verse and closes_open_verse):
+            if open_verse_page is not None:
+                unbalanced.add(open_verse_page)
+            # Rescan alone, so one unclosed verse is not blamed on later pages.
+            depth, _, has_stray_closing = scan_quran_brackets(page_body, 0)
+        if has_stray_closing or depth > 1:
+            unbalanced.add(page_number)
+        open_verse_page = page_number if depth == 1 else None
     if open_verse_page is not None:
-        unbalanced.append(open_verse_page)
-    return unbalanced
+        unbalanced.add(open_verse_page)
+    return sorted(unbalanced)
 
 
 def heading_key(heading_text: str) -> str:
