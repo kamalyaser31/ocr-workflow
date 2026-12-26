@@ -857,6 +857,45 @@ def test_verse_spanning_two_pages_is_not_reported() -> None:
     assert unbalanced_pages("﴿آية ﴿أخرى﴾ متن") == [1]
 
 
+def test_mixed_heading_forms_are_reported_with_pages() -> None:
+    def mixed(*page_bodies: str) -> list[str]:
+        return quality_module.find_mixed_headings(list(enumerate(page_bodies, start=1)))
+
+    assert mixed("### تذكّر:\nمتن", "### تذكر", "نص\n**تذكر**", "#### تذكر ٢") == [
+        "- تذكّر: ### (2)؛ سطر عريض (1): 3؛ #### (1): 4"
+    ]
+    assert mixed("### تدريب 1", "### تدريب 2", "### تدريب 3") == []
+    assert mixed("# الصلاة", "## الصلاة") == []
+    assert mixed("## باب الصلاة", "### باب الصيام", "## باب الزكاة") == []
+    assert mixed("### تنبيه", "هذا **تنبيه** في المتن", "### تنبيه") == []
+
+
+def test_book_decisions_survive_until_cleanup() -> None:
+    def scenario(project_dir: Path) -> None:
+        pdf_path = project_dir / "book.pdf"
+        create_pdf(pdf_path, 2)
+        request = image_render_request(project_dir, pdf_path, [1, 2])
+        pdf_to_images_module.render_images(request)
+        output_dir = project_dir / "output_parts"
+        decisions_path = output_dir / "book_decisions.md"
+        decisions_path.write_text("الباب #", encoding="utf-8")
+
+        pdf_to_images_module.render_images(request)
+        assert decisions_path.read_text(encoding="utf-8") == "الباب #"
+
+        temp_path = output_dir / "part_1_temp.md"
+        temp_path.write_text(
+            "--- Page 1 ---\n﴿ناقص\n--- Page 2 ---\nنص", encoding="utf-8"
+        )
+        assert run_script("validate_chunk.py", ["--all"], project_dir).returncode == 0
+        assert run_script("merge_parts.py", [], project_dir).returncode == 0
+        assert decisions_path.is_file()
+        assert run_script("merge_parts.py", ["--clean"], project_dir).returncode == 0
+        assert not list(output_dir.iterdir())
+
+    in_temporary_project(scenario)
+
+
 def test_validation_rejects_untagged_empty_page() -> None:
     def scenario(project_dir: Path) -> None:
         output_dir = project_dir / "output_parts"
@@ -1004,6 +1043,8 @@ TESTS = [
     test_clean_refuses_run_that_was_not_merged,
     test_verse_spanning_two_pages_is_not_reported,
     test_validation_rejects_untagged_empty_page,
+    test_mixed_heading_forms_are_reported_with_pages,
+    test_book_decisions_survive_until_cleanup,
 ]
 
 

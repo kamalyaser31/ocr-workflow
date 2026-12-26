@@ -10,6 +10,8 @@ from _shared import write_json_atomic, write_text_atomic  # noqa: E402
 from _quality import build_report, needs_source_review  # noqa: E402
 
 SUPPORTED_IMAGE_EXTENSIONS = {".jpg", ".png"}
+# Written by the agent once the user approves the decisions for this book.
+BOOK_DECISIONS_FILENAME = "book_decisions.md"
 
 
 def resolve_workspace_file(directory: Path, filename: str) -> Path:
@@ -144,6 +146,7 @@ def cleanup_completed_run(
                         file=sys.stderr,
                     )
 
+    (output_parts_dir / BOOK_DECISIONS_FILENAME).unlink(missing_ok=True)
     progress_path.unlink()
 
 
