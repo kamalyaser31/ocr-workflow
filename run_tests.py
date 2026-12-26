@@ -786,7 +786,9 @@ def test_word_keeps_structure_without_blank_lines() -> None:
         assert table_xml.count("<w:tr>") == 2
         assert table_xml.count("<w:br />") == 1
 
-        assert "زائد" in convert("| أ | ب |\n| --- | --- |\n| ج | د | زائد |")
+        for row_end in (" |", ""):
+            table = f"| أ | ب |\n| --- | --- |\n| ج | د | زائد{row_end}"
+            assert "زائد" in convert(table)
 
         note_xml = convert('كلمة[^p1-1] "نص"...\n[^p1-1]: في الأصل: كلم')
         assert note_xml.count("<w:footnoteReference ") == 1
@@ -828,6 +830,40 @@ def test_word_direction_and_languages_follow_the_text() -> None:
 
         forced_xml = convert_to_xml(project_dir, english, "--dir", "rtl")
         assert "صفحة 1" in re.sub("<[^>]+>", "", forced_xml)
+
+    in_temporary_project(scenario)
+
+
+def test_word_keeps_foreign_phrases_whole_without_their_punctuation() -> None:
+    if convert_to_docx_module.find_pandoc() is None:
+        return
+
+    def scenario(project_dir: Path) -> None:
+        def foreign_text(markdown_text: str, *options: str) -> str:
+            document_xml = convert_to_xml(project_dir, markdown_text, *options)
+            base_is_rtl = "--dir" in options
+            foreign_texts = []
+            for run in re.findall(r"<w:r>.*?</w:r>", document_xml, re.DOTALL):
+                text = "".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", run))
+                if text and ("<w:rtl />" in run) != base_is_rtl:
+                    foreign_texts.append(text)
+            return "".join(foreign_texts)
+
+        arabic_cases = {
+            "نظام Windows 11 Pro في العمل.": "Windows 11 Pro",
+            "لغة (Python)، ثم نكمل.": "Python",
+            "نسخة Python 3.12، ثم غيرها.": "Python 3.12",
+            "الدالة main() ثم C++.": "main()C++",
+            "برنامج Excel (2016) ثم غيره.": "Excel",
+        }
+        for sentence, expected in arabic_cases.items():
+            assert foreign_text(sentence, "--dir", "rtl") == expected
+        verse = "Quoting ﴿قُلْ﴾ (الإخلاص: ١), and continuing."
+        assert foreign_text(verse) == "﴿قُلْ﴾ (الإخلاص: ١)"
+
+        detect_direction = convert_to_docx_module.detect_direction
+        note = "س[^p1-1]\n\n--- Footnotes ---\n[^p1-1]: نص"
+        assert detect_direction(note) == "rtl"
 
     in_temporary_project(scenario)
 
@@ -1179,6 +1215,7 @@ TESTS = [
     test_merge_prints_decisions_before_deleting_them,
     test_word_keeps_structure_without_blank_lines,
     test_word_direction_and_languages_follow_the_text,
+    test_word_keeps_foreign_phrases_whole_without_their_punctuation,
 ]
 
 

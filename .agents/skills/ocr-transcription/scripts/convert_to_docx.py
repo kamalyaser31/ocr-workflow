@@ -12,7 +12,7 @@ from _quality import FOOTNOTE_REFERENCE  # noqa: E402
 from _shared import FOOTNOTE_DEFINITION, PAGE_MARKER_LINE  # noqa: E402
 
 FOOTNOTE_LABEL = re.compile(r"\[\^([^\]\s]+)\]")
-FOOTNOTES_SEPARATOR_LINE = re.compile(r"^--- Footnotes ---[ \t]*$")
+FOOTNOTES_SEPARATOR_LINE = re.compile(r"^--- Footnotes ---[ \t]*$", re.MULTILINE)
 # CommonMark needs no blank line before headings, lists or footnotes, and never
 # reads a line such as "(1) note" as a list item, unlike Pandoc's own Markdown.
 INPUT_FORMAT = (
@@ -23,9 +23,8 @@ NUMBERED_ITEM = re.compile(r"^(\d{1,9})[.)][ \t]")
 LIST_CONTENT = re.compile(r"^(?:[ \t]|[-*+][ \t]|$)")
 LIST_BREAK = ["", "<!-- -->", ""]
 CELL_BORDER = re.compile(r"(?<!\\)\|")
-CLOSED_TABLE = re.compile(
-    r"^\|.*\|[ \t]*\n\|[ \t:|-]+\|[ \t]*\n(?:\|.*\n)*", re.MULTILINE
-)
+CLOSED_ROW = re.compile(r".(?<!\\)\|$")
+TABLE = re.compile(r"^\|.*\n\|[ \t:|-]+\n(?:\|.*\n)*", re.MULTILINE)
 # Presentation forms are left out: "ﷺ" alone does not make a book Arabic.
 ARABIC_LETTER = re.compile(r"[\u0620-\u064a\u066e-\u06d3\u0750-\u077f\u08a0-\u08c7]")
 LATIN_LETTER = re.compile(r"[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f]")
@@ -96,6 +95,12 @@ def separate_blocks(markdown_text: str) -> str:
     return "\n".join(separated_lines) + "\n"
 
 
+def close_table_row(row: str) -> str:
+    """Add the last border when a row was written without it."""
+    row = row.rstrip()
+    return row if CLOSED_ROW.search(row) else f"{row} |"
+
+
 def widen_table_heads(markdown_text: str) -> str:
     """Give each table head as many cells as its widest row.
 
@@ -103,15 +108,16 @@ def widen_table_heads(markdown_text: str) -> str:
     """
 
     def widen(match: re.Match) -> str:
-        head, separator, *rows = match.group(0).splitlines()
+        lines = map(close_table_row, match.group(0).splitlines())
+        head, separator, *rows = lines
         head_width = len(CELL_BORDER.findall(head))
         widest = max(len(CELL_BORDER.findall(row)) for row in (head, *rows))
         added_cells = widest - head_width
-        head = head.rstrip() + "  |" * added_cells
-        separator = separator.rstrip() + " --- |" * added_cells
+        head += "  |" * added_cells
+        separator += " --- |" * added_cells
         return "\n".join([head, separator, *rows]) + "\n"
 
-    return CLOSED_TABLE.sub(widen, markdown_text)
+    return TABLE.sub(widen, markdown_text)
 
 
 def keep_unlinked_notes(markdown_text: str) -> str:
@@ -137,7 +143,8 @@ def prepare_markdown(markdown_text: str, page_word: str) -> str:
 
 def detect_direction(markdown_text: str) -> str:
     """Return the direction of the script that most letters belong to."""
-    book_text = PAGE_MARKER_LINE.sub("", markdown_text)
+    book_text = FOOTNOTE_LABEL.sub("", PAGE_MARKER_LINE.sub("", markdown_text))
+    book_text = FOOTNOTES_SEPARATOR_LINE.sub("", book_text)
     arabic_count = len(ARABIC_LETTER.findall(book_text))
     latin_count = len(LATIN_LETTER.findall(book_text))
     return "rtl" if arabic_count > latin_count else "ltr"
