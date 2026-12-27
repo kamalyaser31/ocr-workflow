@@ -34,6 +34,7 @@ pdf_to_images_module = load_script("pdf_to_images_module", "pdf_to_images.py")
 convert_to_docx_module = load_script("convert_to_docx_module", "convert_to_docx.py")
 quran_module = load_script("quran_module", "_quran.py")
 quran_quotes_module = load_script("quran_quotes_module", "_quran_quotes.py")
+verify_quran_module = load_script("verify_quran_module", "verify_quran.py")
 quran_font_module = load_script("quran_font_module", "_quran_font.py")
 QURAN = quran_module.Quran()
 
@@ -1302,7 +1303,7 @@ def test_different_letters_and_marks_are_never_replaced() -> None:
     }
     for quote, place in differing.items():
         match = QURAN.compare((quote,))
-        assert (match.kind, match.texts) == ("differs", ()), (quote, match)
+        assert match.kind == "differs", (quote, match)
         assert match.place == place, (quote, match)
     assert QURAN.compare(("زيد بن حارثة",)).kind == "absent"
 
@@ -1402,6 +1403,29 @@ def test_verify_quran_replaces_only_agreeing_verse_text() -> None:
         assert report_path.read_text("utf-8").endswith(replaced)
 
     in_temporary_project(scenario)
+
+
+def test_verify_quran_corrects_only_likely_slips() -> None:
+    slip = "لَهَبٍ وَتَبَّ مَا أُغْنَىٰ عَنْهُ مَالُهُ"
+    untouched = (
+        # Too short to tell a slip from another reading.
+        "﴿مَلِكِ يَوْمِ الدِّينِ﴾",
+        # The reader is named, so the form is meant.
+        f"وقرأ نافع ﴿{slip}﴾",
+        # Two words differ.
+        f"﴿{slip.replace('مَالُهُ', 'مَالَهُ')}﴾",
+    )
+    page = "--- Page 1 ---\n"
+    corrected = verify_quran_module.verify_text(f"{page}﴿{slip}﴾", QURAN, True)
+    intended = printed_form(slip.replace("أُغْنَىٰ", "أَغْنَىٰ"))
+    assert corrected.text == f"{page}﴿{intended}﴾"
+    assert (len(corrected.corrected), corrected.review) == (1, [])
+    for quote in untouched:
+        result = verify_quran_module.verify_text(page + quote, QURAN, True)
+        assert result.text == page + quote, quote
+        assert (len(result.review), result.corrected) == (1, []), quote
+    unchanged = verify_quran_module.verify_text(f"{page}﴿{slip}﴾", QURAN, False)
+    assert unchanged.text == f"{page}﴿{slip}﴾"
 
 
 def test_verify_quran_leaves_other_riwayat_untouched() -> None:
@@ -1515,6 +1539,7 @@ TESTS = [
     test_spelling_differences_are_not_reported,
     test_words_with_several_forms_take_the_nearest,
     test_verify_quran_replaces_only_agreeing_verse_text,
+    test_verify_quran_corrects_only_likely_slips,
     test_verify_quran_leaves_other_riwayat_untouched,
     test_verify_quran_needs_validated_parts_and_merge_removes_its_report,
     test_word_shows_verified_verses_in_the_embedded_font,

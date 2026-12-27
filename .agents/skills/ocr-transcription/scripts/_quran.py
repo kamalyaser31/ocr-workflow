@@ -31,7 +31,8 @@ class Match(NamedTuple):
     """The verdict on one passage.
 
     kind: "agrees", "ambiguous", "differs" or "absent".
-    texts: what the Complex prints for every piece, only when kind is "agrees".
+    texts: what the Complex prints for every piece. When kind is "differs", it is
+        the nearest form, or empty if several are equally near.
     place: the only place of the passage, or "" when it has several.
     differences: (written, printed) words, only when kind is "differs".
     """
@@ -175,10 +176,13 @@ class Quran:
         best = [row for row in ranked if row[:2] == ranked[0][:2]]
         places = {self.places[row[3].start] for row in ranked if row[0] == best[0][0]}
         place = "{}:{}".format(*places.pop()) if len(places) == 1 else ""
-        if best[0][0]:
-            pairs = self.pair_differences(words, by_word, best[0][3])
-            return Match("differs", place=place, differences=pairs)
         window = self.closest(quote, written, [window for *_, window in best])
+        if best[0][0]:
+            pairs = self.pair_differences(words, by_word, window or best[0][3])
+            texts = ()
+            if window and len(pieces) == 1:
+                texts = (trim_pauses(self.print_text(window), quote),)
+            return Match("differs", texts, place, pairs)
         texts = window and self.divide(pieces, window)
         return Match("agrees", texts, place) if texts else Match("ambiguous")
 

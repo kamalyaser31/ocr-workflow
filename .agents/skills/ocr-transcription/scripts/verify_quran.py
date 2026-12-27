@@ -1,11 +1,13 @@
 """Check the quoted verses of a validated transcription, before it is merged.
 
 With --apply, a passage that agrees with the muṣḥaf takes the text of the King
-Fahd Complex. A passage that differs is only reported, for a look at its page.
+Fahd Complex, and so does a long one with a single misread word. The rest is
+left as written and only reported.
 """
 
 import argparse
 import json
+import re
 import sys
 from bisect import bisect_right
 from collections import Counter
@@ -23,8 +25,13 @@ from _shared import (  # noqa: E402
 
 # Stands on a line of its own between two parts, and never in their text.
 PART_BREAK = "\n\x00\n"
+CORRECTED_HEADING = "## ما صُحح من المصحف"
 REPLACED_HEADING = "## ما استُبدل به نص المجمع"
 MAX_QUOTE_LENGTH = 80
+MIN_WORDS_TO_CORRECT = 4
+CONTEXT_LENGTH = 100
+MARKS = re.compile("[\u0640\u064b-\u065f\u0670]")
+READING_TALK = re.compile("قرأ|قراء|قرئ|رواية|ورش|قالون|نافع|الكسائي|شعبة|ابن كثير")
 
 
 class Verification(NamedTuple):
@@ -33,6 +40,7 @@ class Verification(NamedTuple):
     text: str
     counts: Counter
     review: list[str]
+    corrected: list[str]
     replaced: list[str]
 
 
@@ -60,40 +68,63 @@ def describe_finding(match: Match, quote: str) -> str:
     return f"({place}) {'؛ '.join(details)}"
 
 
+def is_transcription_slip(match: Match, quote: str, context: str) -> bool:
+    """Tell whether one word of a long quote was misread, not printed so.
+
+    Another reading, or a form that the author means to discuss, is shown in a
+    short quote, in several words, or beside the name of its reader.
+    """
+    return (
+        match.kind == "differs"
+        and bool(match.texts)
+        and len(quote.split()) >= MIN_WORDS_TO_CORRECT
+        and len(match.differences) == 1
+        and all(match.differences[0])
+        and not READING_TALK.search(MARKS.sub("", context))
+    )
+
+
 def verify_text(text: str, quran: Quran, replaces: bool) -> Verification:
-    """Compare every passage, and replace the agreeing ones when allowed."""
+    """Compare every passage, and take the text of the Complex when allowed."""
     markers = list(PAGE_MARKER_LINE.finditer(text))
     marker_starts = [marker.start() for marker in markers]
 
-    def page_at(position: int) -> str:
+    def on_page(position: int, line: str) -> str:
         index = bisect_right(marker_starts, position)
-        return markers[index - 1].group(1) if index else "?"
+        page = markers[index - 1].group(1) if index else "?"
+        return f"- صفحة {page}: {line}"
 
-    counts, findings, replaced, edits = Counter(), [], [], []
-    quotes = find_quotes(text)
-    for position in quotes.unmatched:
-        counts["unmatched"] += 1
-        line = f"قوس بلا نظير: «{shorten(text[slice(position, position + 60)])}»"
-        findings.append((position, line))
-    for spans in quotes.passages:
-        pieces = tuple(text[start:end] for start, end in spans)
+    passages, unmatched = find_quotes(text)
+    counts, edits, corrected = Counter(unmatched=len(unmatched)), [], []
+    review = [
+        (position, f"قوس بلا نظير: «{shorten(text[slice(position, position + 60)])}»")
+        for position in unmatched
+    ]
+    for spans in passages:
+        start, end = spans[0][0], spans[-1][1]
+        pieces = tuple(text[slice(*span)] for span in spans)
+        quote = " ".join(pieces)
         match = quran.compare(pieces)
-        counts[match.kind] += 1
-        position = spans[0][0]
-        if match.kind in ("differs", "absent"):
-            findings.append((position, describe_finding(match, " ".join(pieces))))
-        if not replaces:
-            continue
-        for (start, end), piece, printed in zip(spans, pieces, match.texts):
-            if piece != printed:
-                counts["replaced"] += 1
-                edits.append((start, end, printed))
-                replaced.append(f"- صفحة {page_at(start)}: «{piece}» ← «{printed}»")
+        context = text[slice(max(start - CONTEXT_LENGTH, 0), end + CONTEXT_LENGTH)]
+        is_slip = replaces and is_transcription_slip(match, quote, context)
+        counts["corrected" if is_slip else match.kind] += 1
+        if is_slip:
+            corrected.append(on_page(start, describe_finding(match, quote)))
+        elif match.kind in ("differs", "absent"):
+            review.append((start, describe_finding(match, quote)))
+        if is_slip or (replaces and match.kind == "agrees"):
+            edits += [(*span, printed) for span, printed in zip(spans, match.texts)]
+
+    edits = [edit for edit in edits if text[slice(*edit[:2])] != edit[2]]
+    replaced = [
+        on_page(start, f"«{text[start:end]}» ← «{printed}»")
+        for start, end, printed in edits
+    ]
+    review = [on_page(*finding) for finding in sorted(review)]
     # From the end, so that earlier positions stay true.
     for start, end, printed in reversed(edits):
         text = text[:start] + printed + text[end:]
-    review = [f"- صفحة {page_at(start)}: {line}" for start, line in sorted(findings)]
-    return Verification(text, counts, review, replaced)
+    return Verification(text, counts, review, corrected, replaced)
 
 
 def read_part_paths(progress_path: Path) -> list[Path]:
@@ -105,13 +136,14 @@ def read_part_paths(progress_path: Path) -> list[Path]:
     return [progress_path.parent / Path(chunk["output_file"]).name for chunk in chunks]
 
 
-def read_earlier_replacements(report_path: Path) -> list[str]:
-    """Return the replacements of earlier runs, which the text no longer shows."""
+def read_earlier_lines(report_path: Path, heading: str) -> list[str]:
+    """Return a section of the last report, which the text no longer shows."""
     try:
         report = report_path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return []
-    return report.partition(REPLACED_HEADING)[2].split("\n")[1:-1]
+    section = report.partition(f"{heading}\n")[2].partition("## ")[0]
+    return section.splitlines()
 
 
 def verify_run(progress_path: Path, applies: bool, riwayah: str) -> None:
@@ -129,19 +161,25 @@ def verify_run(progress_path: Path, applies: bool, riwayah: str) -> None:
     summary = (
         f"الموافق للمصحف: {counts['agrees']}، واستُبدل الآن: {counts['replaced']}. "
         f"وما تعددت صوره فتُرك كما كُتب: {counts['ambiguous']}. "
-        f"والمخالف: {counts['differs']}، وما ليس في المصحف: {counts['absent']}، "
+        f"وما صُحح من المصحف: {counts['corrected']}. "
+        f"والمخالف المتروك: {counts['differs']}، "
+        f"وما ليس في المصحف: {counts['absent']}، "
         f"والأقواس بلا نظير: {counts['unmatched']}."
     )
     report_path = progress_path.parent / QURAN_REPORT_FILENAME
-    replaced = read_earlier_replacements(report_path) + result.replaced
-    sections = ["# تقرير الآيات", summary, "## ما يُراجع", *result.review]
-    write_text_atomic(
-        report_path, "\n".join([*sections, REPLACED_HEADING, *replaced]) + "\n"
-    )
+    lines = ["# تقرير الآيات", summary, "## ما خالف وتُرك كما كُتب", *result.review]
+    for heading, new_lines in (
+        (CORRECTED_HEADING, result.corrected),
+        (REPLACED_HEADING, result.replaced),
+    ):
+        lines += [heading, *read_earlier_lines(report_path, heading), *new_lines]
+    write_text_atomic(report_path, "\n".join(lines) + "\n")
     print(summary)
     # In another riwayah most differences are its own readings.
     if riwayah == "hafs":
-        print("\n".join(result.review))
+        for title, found in (("صُحح", result.corrected), ("تُرك", result.review)):
+            if found:
+                print(f"{title}:", *found, sep="\n")
     print(f"Report: {report_path}")
 
 
@@ -161,7 +199,7 @@ def main() -> int:
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Replace the agreeing passages with the text of the Complex.",
+        help="Give agreeing and misread passages the text of the Complex.",
     )
     parser.add_argument(
         "--riwayah",
