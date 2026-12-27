@@ -1,0 +1,6 @@
+/* Logical values follow the direction of the book, right-to-left or not. */
+body { margin: 5%; line-height: 1.7; text-align: start; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.4; text-align: start; }
+table { border-collapse: collapse; margin: 1em 0; }
+th, td { border: 1px solid; padding: 0.3em 0.6em; text-align: start; }
+a[role~="doc-noteref"] { vertical-align: super; font-size: 0.75em; line-height: 0; }

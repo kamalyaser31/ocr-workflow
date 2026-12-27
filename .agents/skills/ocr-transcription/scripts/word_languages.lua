@@ -1,8 +1,10 @@
--- Tag each run with its own language, so screen readers switch voices in Word.
+-- Tag each run with its own language, so screen readers switch voices in Word
+-- and EPUB files.
 -- Pandoc would otherwise mark every run of a right-to-left document as Arabic.
 
 local base_direction = "ltr"
 local latin_language = "en-US"
+local is_epub = FORMAT:match("epub") ~= nil
 
 -- Arabic digits, commas and verse brackets count as Arabic, not as neutral.
 local ARABIC_RANGES = {
@@ -64,18 +66,32 @@ end
 -- convert_to_docx.py shifts Arabic marks here to keep Pandoc from altering them.
 local MARK_SHIELD_OFFSET = 0xF0000
 
-local function restore_marks(element)
-  element.text = element.text:gsub(utf8.charpattern, function(character)
+local function restore_text(text)
+  return (text:gsub(utf8.charpattern, function(character)
     local mark = utf8.codepoint(character) - MARK_SHIELD_OFFSET
     if mark >= 0x0610 and mark <= 0x08FF then return utf8.char(mark) end
-  end)
+  end))
+end
+
+local function restore_marks(element)
+  element.text = restore_text(element.text)
   return element
+end
+
+-- "[الكهف: ١٣](١)" is a verse reference and a note number, not a link.
+local function keep_false_link(link)
+  if link.target:match("^%a[%w+.-]*:") or link.target:match("^#") then return nil end
+  local inlines = pandoc.Inlines {pandoc.Str("[")}
+  inlines:extend(link.content)
+  inlines:insert(pandoc.Str("](" .. restore_text(link.target) .. ")"))
+  return inlines
 end
 
 local function foreign_attributes()
   if base_direction == "rtl" then
     return pandoc.Attr("", {}, {dir = "ltr", lang = latin_language})
   end
+  if is_epub then return pandoc.Attr("", {}, {dir = "rtl", lang = "ar"}) end
   -- Word takes the language of right-to-left runs from the document default.
   return pandoc.Attr("", {}, {dir = "rtl"})
 end
@@ -181,13 +197,18 @@ local function direct_foreign_block(block)
   end
   if has_foreign and not has_base then
     local direction = base_direction == "rtl" and "ltr" or "rtl"
+    -- Inside a Div, the heading would be missing from the EPUB contents.
+    if is_epub and block.t == "Header" then
+      block.attributes.dir = direction
+      return block
+    end
     return pandoc.Div({block}, pandoc.Attr("", {}, {dir = direction}))
   end
 end
 
 return {
   {Meta = read_settings, Str = restore_marks, Code = restore_marks,
-   CodeBlock = restore_marks, Math = restore_marks},
+   CodeBlock = restore_marks, Math = restore_marks, Link = keep_false_link},
   {Inlines = tag_foreign_runs, RawInline = keep_line_break},
   {Para = direct_foreign_block, Header = direct_foreign_block},
 }

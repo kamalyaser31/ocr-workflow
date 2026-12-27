@@ -1,0 +1,9 @@
+/* Added only to books that hold verses in the text of the King Fahd Complex. */
+@font-face {
+  font-family: "KFGQPC HAFS Uthmanic Script";
+  src: url("../fonts/UthmanicHafs-v-3.0.ttf");
+}
+[data-custom-style="Quran"] {
+  font-family: "KFGQPC HAFS Uthmanic Script", serif;
+  font-size: 1.3em;
+}
