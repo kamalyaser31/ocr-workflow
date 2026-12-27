@@ -159,16 +159,12 @@ def settle_spelling(tokens: list) -> None:
 
 def read_words(words: list[str], sukun_is_silence: bool) -> list[tuple]:
     """Return the tokens of every word."""
-    read = [list(read_word(word, sukun_is_silence)) for word in words]
-    for tokens, following in zip(read, read[1:]):
-        # "أن لا" and "ألا" are one phrase in two spellings.
-        if len(tokens) > 1 and tokens[-2][0] == "ء" and tokens[-1][0] == "ن":
-            is_bare = tokens[-1][1] in ("", SUKUN) and not tokens[-1][2]
-            if is_bare and following and following[0][0] == "ل":
-                del tokens[-1]
     return [
-        tuple(Token(*token, index == 0) for index, token in enumerate(tokens))
-        for tokens in read
+        tuple(
+            Token(*token, index == 0)
+            for index, token in enumerate(read_word(word, sukun_is_silence))
+        )
+        for word in words
     ]
 
 
