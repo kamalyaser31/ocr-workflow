@@ -122,68 +122,30 @@ $env:PYTHONIOENCODING="utf-8"; python -B run_tests.py
 
 ---
 
-## السكربتات المساعدة (تحت المجهر)
+## السكربتات المساعدة
 
-تعمل السكربتات الموجودة في مجلد المهارة بتتابع محكم لتنفيذ المهمة، وتُستدعى برمجياً باحتقاب المسار المطلق لمجلد المهارة الحاضن (`<Skill_Dir>`) لضمان جاهزيتها في البيئتين المحلية والعالمية:
+يشغّلها الوكيل بنفسه بهذا الترتيب، وتفصيل كل سكربت ووحداته المساعدة في [حالة المشروع](project_state.md):
 
-- **[splitt_pdf.py](.agents/skills/ocr-transcription/scripts/splitt_pdf.py)**: يحلل نطاق الصفحات ويقسمها إلى أجزاء خامة، ويستورد أدوات التحليل من `_shared.py`.
-- **[pdf_to_images.py](.agents/skills/ocr-transcription/scripts/pdf_to_images.py)**: يصيّر صفحات PDF المحددة كاملة إلى صور JPEG مستقلة (ملونة `RGB` افتراضياً أو بتدرج رمادي اختياري `--grayscale`) مجزأة بحسب الأجزاء، قابلة للاستئناف عبر `PyMuPDF` (`fitz`) بحد أقصى **200 DPI و2400 بكسل لأطول ضلع وجودة 92**، ويمنع تكبير صورة المسح المهيمنة فوق 1600 بكسل، ومربوطة بملف المتابعة الموحد `output_parts/progress.json`.
-- **[_pdf_info.py](.agents/skills/ocr-transcription/scripts/_pdf_info.py)**: يستدعيه `pdf_to_images.py --info-only`، فيذكر روابط الملف وفهرسه الداخلي إن وُجدا.
-- **[_shared.py](.agents/skills/ocr-transcription/scripts/_shared.py)**: يحتوي على أدوات الإدخال والإخراج الموحدة ومحلل النطاقات المتسامح المشترك ودوال التجزئة لمنع تكرار الشيفرات.
-- **[validate_chunk.py](.agents/skills/ocr-transcription/scripts/validate_chunk.py)**: يفحص مطابقة الصفحات المستخلصة وواصماتها للحدود المعينة في سجل المتابعة، ويرفض الصفحة التي لا نص فيها ولا وسم.
-- **[verify_quran.py](.agents/skills/ocr-transcription/scripts/verify_quran.py)**: يقابل الآيات بنص المجمع قبل الدمج، ويستبدل الموافق ويصحح خطأ التفريغ البيّن بالخيار `--apply`، ويكتفي بالتقرير مع `--riwayah other`. ومحرك المطابقة في [_quran.py](.agents/skills/ocr-transcription/scripts/_quran.py).
-- **[merge_parts.py](.agents/skills/ocr-transcription/scripts/merge_parts.py)**: يتحقق من اكتمال ملفات الأجزاء ويدمجها في ملف Markdown واحد بمجلد `md/`. ويُبقي الصور والأجزاء إن ذكر تقرير الجودة صفحات تحتاج إلى مراجعة، ثم يحذفها بالخيار `--clean`.
-- **[_quality.py](.agents/skills/ocr-transcription/scripts/_quality.py)**: وحدة مساعدة يستدعيها سكربت الدمج، فيطبع قائمة مراجعة حتمية مرتبة بأرقام الصفحات، والعناوين التي كُتبت بأكثر من صورة، دون أن يعدل الملف.
-- **[convert_to_docx.py](.agents/skills/ocr-transcription/scripts/convert_to_docx.py)**: ينشئ بـ Pandoc مستند Word منسقاً بمجلد `word/`، ويقبل `--dir` للاتجاه و`--lang` للغة النص اللاتيني (نحو `de-DE`)، ويستعمل المرشح `word_languages.lua` لتعليم اللغات، و[_quran_font.py](.agents/skills/ocr-transcription/scripts/_quran_font.py) لتضمين خط المصحف.
-- **[convert_to_epub.py](.agents/skills/ocr-transcription/scripts/convert_to_epub.py)**: ينشئ بـ Pandoc كتاب EPUB 3 بمجلد `epub/`، ويقبل `--title` و`--dir` و`--lang`. ويستعمل المرشحين `epub_pages.lua` لفواصل الصفحات و`word_languages.lua` للغات.
-- **[transcription_rules.md](.agents/skills/ocr-transcription/references/transcription_rules.md)**: يضبط ميثاق النسخ والتدقيق وتخريج التلف وقواعد مناقلة الملفات.
-- **[execution_rules.md](.agents/skills/ocr-transcription/references/execution_rules.md)**: يحدد قواعد تجميد العمل عند الخطأ البرمجي وإجراءات التعافي.
-- **[subagent_prompt.md](.agents/skills/ocr-transcription/references/subagent_prompt.md)**: قالب التكليف الموحد للوكلاء الفرعيين.
-- **[pdf_images_rules.md](.agents/skills/ocr-transcription/references/pdf_images_rules.md)**: يضبط القواعد والضوابط الخاصة بمسار تحويل صفحات PDF إلى صور مستقلة.
-- **[run_tests.py](run_tests.py)**: يفحص عزل التشغيل، ونطاقات الصفحات، وثبات الحالة، والدمج الآمن، ومنع اجتياز المسار والطمس، ومطابقة الآيات، والتحويل إلى Word وEPUB.
+- **[splitt_pdf.py](.agents/skills/ocr-transcription/scripts/splitt_pdf.py)**: يقسم ملف PDF إلى أجزاء في المسار المباشر.
+- **[pdf_to_images.py](.agents/skills/ocr-transcription/scripts/pdf_to_images.py)**: يحول صفحات PDF إلى صور في مسار الصور، ويذكر بالخيار `--info-only` عدد الصفحات والروابط والفهرس الداخلي.
+- **[validate_chunk.py](.agents/skills/ocr-transcription/scripts/validate_chunk.py)**: يتحقق من صفحات كل جزء وواصماتها.
+- **[verify_quran.py](.agents/skills/ocr-transcription/scripts/verify_quran.py)**: يقابل الآيات بنص المجمع قبل الدمج.
+- **[merge_parts.py](.agents/skills/ocr-transcription/scripts/merge_parts.py)**: يدمج الأجزاء في ملف واحد، ويطبع تقرير الجودة، وينظف الملفات الوسيطة.
+- **[convert_to_docx.py](.agents/skills/ocr-transcription/scripts/convert_to_docx.py)**: يحول الناتج إلى Word.
+- **[convert_to_epub.py](.agents/skills/ocr-transcription/scripts/convert_to_epub.py)**: يحول الناتج إلى EPUB عند الطلب.
+
+وقواعد العمل التي يلتزمها الوكيل:
+
+- **[transcription_rules.md](.agents/skills/ocr-transcription/references/transcription_rules.md)**: قواعد النسخ والأمانة العلمية.
+- **[execution_rules.md](.agents/skills/ocr-transcription/references/execution_rules.md)**: التعامل مع الأخطاء والتعافي منها.
+- **[subagent_prompt.md](.agents/skills/ocr-transcription/references/subagent_prompt.md)**: نص التكليف الموحد للوكلاء الفرعيين.
+- **[pdf_images_rules.md](.agents/skills/ocr-transcription/references/pdf_images_rules.md)**: قواعد مسار الصور.
 
 ---
 
 ## سجل التغييرات (Changelog)
 
 السجل التراكمي المفصل في [CHANGELOG.md](CHANGELOG.md).
-
-### [v2.4] - حواش سليمة في Word ومسار تحقق واحد
-- **Word**: حواش مسماة بالصفحة فلا يضيع نص حاشية مكررة، وواصمات الصفحات عناوين للتنقل.
-- **مسار واحد**: إلغاء المسار السريع؛ فكل ملف يمر بالتحقق والدمج والتنظيف.
-- **تقرير الجودة**: يطبعه سكربت الدمج بنفسه، فيسرد الصفحات المستحقة للمراجعة.
-- **متانة**: فتح PDF المقيد بكلمة مالك، وعزل الأجزاء في التحقق، والتسامح في المسافات بعد الواصم.
-- **قابلية النقل**: وصف الأدوات بوظائفها لتعمل المهارة في Antigravity وClaude Code، وتوحيد الأوامر على `<Skill_Dir>`.
-
-### [v2.3] - منع تكبير صور المسح
-- **سقف الصورة المهيمنة**: منع تكبير صورة مسح تغطي 90% من الصفحة أو أكثر، مع استمرار تصيير الصفحة كاملة وصون العناصر المضافة فوق الصورة.
-
-### [v2.2] - ضبط أبعاد صور الصفحات
-- **تصيير كامل محدود الأبعاد**: تصيير الصفحة كلها عند حد أقصى 200 DPI و2400 بكسل لأطول ضلع، وحفظها JPEG ملونة بجودة 92 دون تحليل الصور المضمّنة.
-
-### [v2.1] - ترشيد صور الصفحات
-- **عقد واحد للصور**: اعتماد JPEG ملوناً عند 200 DPI وجودة 95، وإلغاء معامل تغيير الدقة، مع تنظيف ملفات JPG بعد الدمج وصون تشغيلات PNG القديمة عند التنظيف.
-
-### [v2.0] - عزل مساحة العمل وسلامة الحالة
-- **اختيار المسار بحسب القدرة**: فحص توافر `View File` قبل التخيير، والانتقال التلقائي إلى مسار الصور عند غيابها مع إعلام المستخدم.
-- **أصل واحد للمخرجات**: اعتماد `Cwd` جذراً للمجلدات الافتراضية، مع بقاء PDF الخارجي في موضعه دون إنشاء نواتج بجواره.
-- **حماية الحالة**: رفض أي تشغيل جديد فوق `output_parts/` مشغول، ورفض حالة الصور التالفة أو المخالفة، وتجاهل أي `project_root` غير موثوق عند الدمج.
-- **DOCX صحيح وذري**: تعطيل YAML metadata، واستعمال ملف مؤقت ينتهي بـ`.docx` قبل الاستبدال الذري.
-- **أمانة النص**: إبقاء النص ثنائي الاتجاه بلا وسوم HTML مضافة، وعدم حذف التكرار إلا بدليل بصري، وتوحيد أرقام واصمات الصفحات بصيغة ASCII.
-- **فحوص نكوص**: تغطية PDF الخارجي، والاستئناف، والحالة الفاسدة، وحصر الدمج، والتحويل الحقيقي إلى DOCX.
-
-### [v1.3.2] - الاشتقاق الديناميكي وتوثيق المسار الموحد
-- **الاشتقاق الديناميكي للمسارات**: اعتماد استخراج المسار المطلق لمجلد المهارة الحاضن (`<Skill_Dir>`) لاستدعاء السكربتات المساعدة لضمان عمل المهارة في البيئتين المحلية والعالمية (`~/.gemini/config/skills/`).
-- **حظر الاستعلامات الاستكشافية (`--help`)**: النهي الصارم عن تشغيل الأوامر الاستكشافية بالطرفية أو قراءة الأكواد المصدرية، والالتزام بالتوثيق المرجعي الملحق (`references/`).
-- **توحيد سجل التقدم وتجزئة الصور**: اعتماد `output_parts/progress.json` كمصدر تتبع مركزي موحد لمساري PDF والصور، وتقسيم الصور إلى مجلدات فرعية بحسب الأجزاء مع الأتمتة الكاملة للتنظيف عند الدمج.
-
-### [v1.3.1] - إصلاح النكوص والتصدير الذري
-- **تأمين التنسيق الذري والتنظيف**: إصلاح تسرب ملفات الأجزاء المؤقتة والتصدير الذري لملفات Word لمنع طمس النواتج وتلافي الفشل الكاذب أثناء الاستئناف.
-- **تطبيق مبدأ DRY وتوسيع التغطية الاختبارية**: تجميع وتوحيد دوال الإدخال والإخراج وتجزئة النطاقات في `_shared.py` وإضافة اختبارات سلوكية شاملة لتغطية حماية اجتياز المسار وعزل التشغيل في `run_tests.py`.
-
-### [v1.3] - المعالجة المخصصة وحاجز Plan Mode
-- **دعم اللغة العربية وRTL**: تفعيل الكشف التلقائي عن النصوص العربية وحقن المعامل `-M dir=rtl` في Pandoc.
-- **تأصيل حدود العمل**: فرض حاجز `Plan Mode` ومنع البدء قبل الخروج منه، وحظر قراءة السكربتات المساعدة لحفظ سعة السياق.
 
 ---
 

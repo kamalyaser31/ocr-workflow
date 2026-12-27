@@ -85,4 +85,4 @@ $env:PYTHONIOENCODING="utf-8"; python -B run_tests.py
 
 ## المعلق
 
-إطلاق `v3.0`، ينتظر أمر المستخدم.
+في [task.md](task.md).
