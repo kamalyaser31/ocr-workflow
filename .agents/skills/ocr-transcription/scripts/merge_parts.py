@@ -6,7 +6,11 @@ from pathlib import Path, PureWindowsPath
 
 # Ensure local scripts directory is in sys.path for importing _shared
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _shared import write_json_atomic, write_text_atomic  # noqa: E402
+from _shared import (  # noqa: E402
+    QURAN_REPORT_FILENAME,
+    write_json_atomic,
+    write_text_atomic,
+)
 from _quality import (  # noqa: E402
     build_report,
     find_mixed_headings,
@@ -152,6 +156,7 @@ def cleanup_completed_run(
                     )
 
     (output_parts_dir / BOOK_DECISIONS_FILENAME).unlink(missing_ok=True)
+    (output_parts_dir / QURAN_REPORT_FILENAME).unlink(missing_ok=True)
     progress_path.unlink()
 
 
