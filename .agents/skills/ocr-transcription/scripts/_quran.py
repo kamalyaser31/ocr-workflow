@@ -36,12 +36,14 @@ class Match(NamedTuple):
         the nearest form, or empty if several are equally near.
     place: the only place of the passage, or "" when it has several.
     differences: (written, printed) words, only when kind is "differs".
+    distance: how many letters and marks differ.
     """
 
     kind: str
     texts: tuple = ()
     place: str = ""
     differences: tuple = ()
+    distance: int = 0
 
 
 PAUSE_SIGNS = "ۖۗۘۙۚۛۜ۩"
@@ -206,7 +208,7 @@ class Quran:
                 # Settled now, so that a second run finds nothing to change.
                 settled = nearest != quote and self.compare((nearest,)).texts
                 texts = settled or (nearest,)
-            return Match("differs", texts, place, pairs)
+            return Match("differs", texts, place, pairs, best[0][0])
         texts = window and self.divide(pieces, window)
         return Match("agrees", texts, place) if texts else Match("ambiguous")
 

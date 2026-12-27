@@ -1414,9 +1414,14 @@ def test_verify_quran_corrects_only_likely_slips() -> None:
     untouched = (
         # Too short to tell a slip from another reading.
         "﴿مَلِكِ يَوْمِ الدِّينِ﴾",
-        # The reader is named, so the form is meant.
+        # The reader or the mistake is named, so the form is meant.
         f"وقرأ نافع ﴿{slip}﴾",
-        # Two words differ.
+        f"وقال حمزة: ﴿{slip}﴾",
+        f"وعن أبي عمرو: ﴿{slip}﴾",
+        f"من الأخطاء الشائعة ضم الهمزة: ﴿{slip}﴾",
+        # A whole word is another one, which the script must not guess.
+        f"﴿{slip.replace('أُغْنَىٰ', 'ظَلَمُوا')}﴾",
+        # Two marks differ.
         f"﴿{slip.replace('مَالُهُ', 'مَالَهُ')}﴾",
     )
     page = "--- Page 1 ---\n"

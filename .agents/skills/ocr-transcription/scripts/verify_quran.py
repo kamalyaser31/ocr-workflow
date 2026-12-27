@@ -1,8 +1,8 @@
 """Check the quoted verses of a validated transcription, before it is merged.
 
 With --apply, a passage that agrees with the muṣḥaf takes the text of the King
-Fahd Complex, and so does a long one with a single misread word. The rest is
-left as written and only reported.
+Fahd Complex, and so does a long one with a single misread letter or mark. The
+rest is left as written and only reported.
 """
 
 import argparse
@@ -31,7 +31,13 @@ MAX_QUOTE_LENGTH = 80
 MIN_WORDS_TO_CORRECT = 4
 CONTEXT_LENGTH = 100
 MARKS = re.compile("[\u0640\u064b-\u065f\u0670]")
-READING_TALK = re.compile("قرأ|قراء|قرئ|رواية|ورش|قالون|نافع|الكسائي|شعبة|ابن كثير")
+# Names of readers and their narrators, and talk of mistakes in reciting: beside
+# them, a form that differs is most likely meant.
+READING_TALK = re.compile(
+    "قرأ|قراء|قرئ|رواية|خطأ|أخطاء|لحن|الصواب|ورش|قالون|نافع|البزي|قنبل|ابن كثير"
+    "|أب[وي] عمرو|الدوري|السوسي|ابن عامر|هشام|ابن ذكوان|عاصم|شعبة|حمزة|خلاد"
+    r"|\bخلف\b|الكسائي|أب[وي] جعفر|يعقوب"
+)
 
 
 class Verification(NamedTuple):
@@ -69,17 +75,17 @@ def describe_finding(match: Match, quote: str) -> str:
 
 
 def is_transcription_slip(match: Match, quote: str, context: str) -> bool:
-    """Tell whether one word of a long quote was misread, not printed so.
+    """Tell whether one letter or mark of a long quote was misread, not printed so.
 
     Another reading, or a form that the author means to discuss, is shown in a
-    short quote, in several words, or beside the name of its reader.
+    short quote, or beside the name of its reader or the word for a mistake.
     """
     return (
         match.kind == "differs"
         and bool(match.texts)
         and len(quote.split()) >= MIN_WORDS_TO_CORRECT
-        and len(match.differences) == 1
-        and all(match.differences[0])
+        # More than one letter may be another word, or a verse next to the right one.
+        and match.distance == 1
         and not READING_TALK.search(MARKS.sub("", context))
     )
 
@@ -105,7 +111,8 @@ def verify_text(text: str, quran: Quran, replaces: bool) -> Verification:
         pieces = tuple(text[slice(*span)] for span in spans)
         quote = " ".join(pieces)
         match = quran.compare(pieces)
-        context = text[slice(max(start - CONTEXT_LENGTH, 0), end + CONTEXT_LENGTH)]
+        before = text[slice(max(start - CONTEXT_LENGTH, 0), start)]
+        context = before + text[slice(end, end + CONTEXT_LENGTH)]
         is_slip = replaces and is_transcription_slip(match, quote, context)
         counts["corrected" if is_slip else match.kind] += 1
         if is_slip:
