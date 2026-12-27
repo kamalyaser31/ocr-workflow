@@ -13,19 +13,26 @@ MAX_BOOKMARKS = 150
 
 def collect_links(document, pages: list[int]) -> list[tuple[int, str, str]]:
     """Return (page, printed text, address) for each link the author placed."""
-    link_texts = defaultdict(list)
+    link_areas = defaultdict(list)
     for page_number, page in enumerate(document, start=1):
         for link in page.get_links():
             address = (link.get("uri") or "").strip()
             if WEB_LINK.match(address):
-                printed_text = " ".join(page.get_textbox(link["from"]).split())
-                link_texts[page_number, address].append(printed_text)
-    page_counts = Counter(address for _, address in link_texts)
+                link_areas[page_number, address].append(link["from"])
+    page_counts = Counter(address for _, address in link_areas)
     # An address on page after page is a header or a converter's advert.
     repeat_limit = max(3, len(document) * 0.3)
+    # Text is read for these links alone: PyMuPDF before 1.27.1 crashes on some
+    # Arabic pages, so no page is read without need.
     return [
-        (page_number, " ".join(filter(None, texts)), address)
-        for (page_number, address), texts in link_texts.items()
+        (
+            page_number,
+            " ".join(
+                " ".join(map(document[page_number - 1].get_textbox, areas)).split()
+            ),
+            address,
+        )
+        for (page_number, address), areas in link_areas.items()
         if page_number in pages and page_counts[address] <= repeat_limit
     ]
 

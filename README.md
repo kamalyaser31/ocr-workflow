@@ -75,7 +75,7 @@ npx skills add kamalyaser31/ocr-workflow
 ٢. ثبّت مكتبات Python التي تحتاجها السكربتات:
 
 ```powershell
-python -m pip install pypdf pymupdf Pillow
+python -m pip install pypdf "pymupdf>=1.27.1" Pillow
 ```
 
 ٣. ثبّت Pandoc للتحويل إلى Word وEPUB:

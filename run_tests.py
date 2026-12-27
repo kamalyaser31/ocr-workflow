@@ -369,6 +369,18 @@ def test_full_page_scan_prevents_upscale_and_preserves_overlay() -> None:
     in_temporary_project(scenario)
 
 
+def test_sideways_full_page_scan_is_not_enlarged() -> None:
+    fitz = pdf_to_images_module.fitz
+    scan_bytes = BytesIO()
+    Image.new("RGB", (1205, 1700), "white").save(scan_bytes, format="JPEG")
+    with fitz.open() as document:
+        page = document.new_page(width=482, height=680)
+        page.insert_image(page.rect, stream=scan_bytes.getvalue())
+        page.set_rotation(90)
+        with fitz.open("pdf", document.tobytes()) as saved:
+            assert pdf_to_images_module.full_page_scan_long_edge(saved[0]) == 1700
+
+
 def test_external_pdf_image_outputs_stay_in_cwd() -> None:
     def scenario(project_dir: Path) -> None:
         source_dir = project_dir / "external_source"
@@ -1423,6 +1435,7 @@ def test_verify_quran_corrects_only_likely_slips() -> None:
         f"وقال حمزة: ﴿{slip}﴾",
         f"وعن أبي عمرو: ﴿{slip}﴾",
         f"من الأخطاء الشائعة ضم الهمزة: ﴿{slip}﴾",
+        f"صوِّب الضبط فيما يأتي:\n(١) ﴿{slip}﴾",
         # A whole word is another one, which the script must not guess.
         f"﴿{slip.replace('أُغْنَىٰ', 'ظَلَمُوا')}﴾",
         # Two marks differ.
@@ -1447,6 +1460,26 @@ def test_verse_split_between_two_parts_is_one_passage() -> None:
     text = verify_quran_module.PART_BREAK.join(parts)
     (passage,) = quran_quotes_module.find_quotes(text).passages
     assert [text[slice(*span)] for span in passage] == [first_half, second_half]
+
+
+def test_verse_split_after_a_page_with_notes_is_one_passage() -> None:
+    first_half, second_half = "الْحَمْدُ لِلَّهِ رَبِّ", "الْعَالَمِينَ"
+    pages = (
+        f"--- Page 1 ---\nمتن[^p1-1] ﴿{first_half}\n--- Footnotes ---\n"
+        "[^p1-1]: حاشية ﴿عَلَّمَ الْقُرْآنَ﴾.\n",
+        f"--- Page 2 ---\n{second_half}﴾\n",
+    )
+    for text in ("".join(pages), verify_quran_module.PART_BREAK.join(pages)):
+        passages = quran_quotes_module.find_quotes(text).passages
+        quotes = [[text[slice(*span)] for span in passage] for passage in passages]
+        assert quotes == [[first_half, second_half], ["عَلَّمَ الْقُرْآنَ"]], quotes
+        verified = verify_quran_module.verify_text(text, QURAN, True).text
+        styled = convert_to_docx_module.style_verses(verified)
+        for result in (verified, re.sub(r"\[([^]^]+)\]\{[^}]*\}", r"\1", styled)):
+            assert "\n--- Page 2 ---\n" in result, result
+            verses = quran_quotes_module.find_quotes(result).passages
+            assert all(result[slice(*s)] in QURAN.text for v in verses for s in v)
+        assert styled.count("custom-style") == 3, styled
 
 
 def test_verify_quran_leaves_other_riwayat_untouched() -> None:
@@ -1526,6 +1559,27 @@ def test_word_keeps_note_numbers_after_square_brackets() -> None:
     assert "(Q:2:255)" in text, text
     assert "a[0](x)" in text, text
     assert document_xml.count("<w:hyperlink") == 1
+
+
+def test_word_keeps_notes_before_colons_and_prices() -> None:
+    page_body = "مقاساته[^1]:\n--- Footnotes ---\n[^1]: بالسنتيمتر.\n"
+    assert quality_module.inspect_page(page_body) == []
+    if convert_to_docx_module.find_pandoc() is None:
+        return
+
+    with tempfile.TemporaryDirectory() as directory:
+        document_xml = convert_to_xml(
+            Path(directory),
+            "--- Page 1 ---\nدفعت 5$، ثم 12$، والمربع $7^2 = 49$ و`5$ + 6$`.\n"
+            + page_body,
+        )
+
+    text = "".join(re.findall(r"<w:t[ >][^<]*", document_xml))
+    assert "[^" not in text, text
+    assert document_xml.count("<w:footnoteReference ") == 1
+    assert document_xml.count("<m:oMath>") == 1
+    assert "5$، ثم 12$، والمربع" in re.sub(r"<w:t[^>]*>", "", text), text
+    assert "5$ + 6$" in text, text
 
 
 FIRST_IKHLAS_VERSE = QURAN.ayahs[-15]["text"]
@@ -1669,6 +1723,7 @@ TESTS = [
     test_pdf_to_images_resumes_state_without_color_mode_as_rgb,
     test_pdf_to_images_caps_long_edge_without_changing_aspect_ratio,
     test_full_page_scan_prevents_upscale_and_preserves_overlay,
+    test_sideways_full_page_scan_is_not_enlarged,
     test_external_pdf_image_outputs_stay_in_cwd,
     test_pdf_to_images_preserves_invalid_progress,
     test_validation_commits_state_before_removing_raw_file,
@@ -1709,10 +1764,12 @@ TESTS = [
     test_verify_quran_replaces_only_agreeing_verse_text,
     test_verify_quran_corrects_only_likely_slips,
     test_verse_split_between_two_parts_is_one_passage,
+    test_verse_split_after_a_page_with_notes_is_one_passage,
     test_verify_quran_leaves_other_riwayat_untouched,
     test_verify_quran_needs_validated_parts_and_merge_removes_its_report,
     test_word_shows_verified_verses_in_the_embedded_font,
     test_word_keeps_note_numbers_after_square_brackets,
+    test_word_keeps_notes_before_colons_and_prices,
     test_epub_links_every_page_heading_and_note,
     test_epub_note_has_one_way_back_with_older_pandoc,
     test_epub_marks_direction_language_and_verses,

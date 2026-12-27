@@ -11,7 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _shared import FOOTNOTE_DEFINITION, PAGE_MARKER_LINE  # noqa: E402
 
-FOOTNOTE_REFERENCE = re.compile(r"\[\^([^\]\s]+)\](?!:)")
+# Only at the start of a line does a colon make the mark a definition.
+FOOTNOTE_REFERENCE = re.compile(r"(?!^\[\^[^\]\s]+\]:)\[\^([^\]\s]+)\]", re.MULTILINE)
 BOOK_HEADING = re.compile(r"^(#{1,5})[ \t]+(.+?)[ \t]*$")
 BOLD_LINE = re.compile(r"^\*\*([^*]+)\*\*:?(?:\[\^[^\]\s]+\])?[ \t]*$")
 ARABIC_DIACRITICS = re.compile(r"[\u064b-\u0652\u0640]")

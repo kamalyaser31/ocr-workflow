@@ -89,7 +89,8 @@ def full_page_scan_long_edge(page) -> int | None:
     page_area = page.rect.get_area()
     qualifying_edges = []
     for image in page.get_image_info():
-        visible_rect = fitz.Rect(image["bbox"]) & page.rect
+        # The box ignores the rotation of the page, while its rectangle follows it.
+        visible_rect = fitz.Rect(image["bbox"]) * page.rotation_matrix & page.rect
         if visible_rect.get_area() / page_area >= FULL_PAGE_IMAGE_COVERAGE:
             qualifying_edges.append(max(image["width"], image["height"]))
     return max(qualifying_edges, default=None)

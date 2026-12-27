@@ -15,7 +15,7 @@ from _shared import PAGE_MARKER_LINE  # noqa: E402
 
 HIDDEN = "\x01"
 PAGE_NOTES = re.compile(
-    r"^--- Footnotes ---[ \t]*$.*?(?=^--- Page |\Z)|^\[\^[^\]\s]+\]:[^\n]*",
+    r"^--- Footnotes ---[ \t]*$.*?(?=\n--- Page |\Z)|^\[\^[^\]\s]+\]:[^\n]*",
     re.MULTILINE | re.DOTALL,
 )
 BRACKET = re.compile("[﴿﴾]")

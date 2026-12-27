@@ -28,6 +28,12 @@ LIST_CONTENT = re.compile(r"^(?:[ \t]|[-*+][ \t]|$)")
 LIST_BREAK = ["", "<!-- -->", ""]
 CELL_BORDER = re.compile(r"(?<!\\)\|")
 CLOSED_ROW = re.compile(r".(?<!\\)\|$")
+# Code and formulas come first, so that a dollar found after a number is a price.
+PRICE_DOLLAR = re.compile(
+    r"^```.*?^```|(`+).+?\1|\\.|\$\$.+?\$\$|(?P<price>(?<=[0-9٠-٩])\$)"
+    r"|\$(?=\S)[^$\n]*(?<=\S)\$(?![0-9])",
+    re.MULTILINE | re.DOTALL,
+)
 TABLE = re.compile(r"^\|.*\n\|[ \t:|-]+\n(?:\|.*\n)*", re.MULTILINE)
 # Presentation forms are left out: "ﷺ" alone does not make a book Arabic.
 ARABIC_LETTER = re.compile(r"[\u0620-\u064a\u066e-\u06d3\u0750-\u077f\u08a0-\u08c7]")
@@ -138,6 +144,13 @@ def keep_unlinked_notes(markdown_text: str) -> str:
     return FOOTNOTE_DEFINITION.sub(keep_as_text, markdown_text)
 
 
+def escape_prices(markdown_text: str) -> str:
+    """Keep the dollar of "5$" from opening a formula that ends at the next one."""
+    return PRICE_DOLLAR.sub(
+        lambda match: r"\$" if match["price"] else match[0], markdown_text
+    )
+
+
 def style_verses(markdown_text: str) -> str:
     """Give the verse style to the passages written in the Complex's own text.
 
@@ -153,7 +166,8 @@ def style_verses(markdown_text: str) -> str:
         for span in passage
         if markdown_text[slice(*span)] in mushaf_text
     ]
-    for start, end in reversed(spans):
+    # A note may quote a verse between the halves of another one.
+    for start, end in sorted(spans, reverse=True):
         styled = f'[{markdown_text[start:end]}]{{custom-style="{STYLE_NAME}"}}'
         markdown_text = markdown_text[:start] + styled + markdown_text[end:]
     return markdown_text
@@ -161,7 +175,9 @@ def style_verses(markdown_text: str) -> str:
 
 def prepare_markdown(markdown_text: str, page_word: str) -> str:
     """Return the temporary Markdown that Pandoc reads."""
-    scoped_text = scope_page_content(style_verses(markdown_text), page_word)
+    scoped_text = scope_page_content(
+        style_verses(escape_prices(markdown_text)), page_word
+    )
     separated_text = separate_blocks(keep_unlinked_notes(scoped_text))
     return widen_table_heads(separated_text).translate(SHIELDED_MARKS)
 

@@ -31,12 +31,12 @@ MAX_QUOTE_LENGTH = 80
 MIN_WORDS_TO_CORRECT = 4
 CONTEXT_LENGTH = 100
 MARKS = re.compile("[\u0640\u064b-\u065f\u0670]")
-# Names of readers and their narrators, and talk of mistakes in reciting: beside
-# them, a form that differs is most likely meant.
+# Names of readers and their narrators, and talk of mistakes in reciting or an
+# exercise to correct them: beside them, a form that differs is most likely meant.
 READING_TALK = re.compile(
     "قرأ|قراء|قرئ|رواية|خطأ|أخطاء|لحن|الصواب|ورش|قالون|نافع|البزي|قنبل|ابن كثير"
     "|أب[وي] عمرو|الدوري|السوسي|ابن عامر|هشام|ابن ذكوان|عاصم|شعبة|حمزة|خلاد"
-    r"|\bخلف\b|الكسائي|أب[وي] جعفر|يعقوب"
+    r"|\bخلف\b|الكسائي|أب[وي] جعفر|يعقوب|غلط|\b(?:صوب|صحح)(?:ي|وا)?\b"
 )
 
 
@@ -122,7 +122,8 @@ def verify_text(text: str, quran: Quran, replaces: bool) -> Verification:
         if is_slip or (replaces and match.kind == "agrees"):
             edits += [(*span, printed) for span, printed in zip(spans, match.texts)]
 
-    edits = [edit for edit in edits if text[slice(*edit[:2])] != edit[2]]
+    # Sorted, since a note may quote a verse between the halves of another one.
+    edits = sorted(edit for edit in edits if text[slice(*edit[:2])] != edit[2])
     # The corrected passages have a count of their own.
     counts["replaced"] = len(edits) - counts["corrected"]
     replaced = [
