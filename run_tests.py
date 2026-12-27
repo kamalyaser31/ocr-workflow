@@ -1321,6 +1321,8 @@ def test_spelling_differences_are_not_reported() -> None:
         "جَاؤُوا",
         "اللَّائِي",
         "أَنْ لَا تَعْبُدُوا",
+        "أَنْ لَا يَسْجُدُوا",
+        "أَلَّا إِلَهَ إِلَّا أَنْتَ",
         "رَّبِّهِمْ",
         "لاَ",
         "اللَّيْلِ",
@@ -1343,6 +1345,8 @@ def test_words_with_several_forms_take_the_nearest() -> None:
     assert QURAN.compare(("من",)).kind == "ambiguous"
     # The place is named only when there is no other.
     assert QURAN.compare(("لَكُمْ",)).place == ""
+    # It stands before "لَّمۡ" everywhere, and is no short form of "كَأَنَّ".
+    assert printed_form("كَأَن") == "كَأَن"
     assert QURAN.compare(("شَانِئَكَ",)).place == "108:3"
 
 
