@@ -10,6 +10,7 @@ import zipfile
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from xml.etree import ElementTree
 
 from PIL import Image
 from pypdf import PdfWriter
@@ -1465,6 +1466,140 @@ def test_word_shows_verified_verses_in_the_embedded_font() -> None:
     in_temporary_project(scenario)
 
 
+def test_word_keeps_note_numbers_after_square_brackets() -> None:
+    if convert_to_docx_module.find_pandoc() is None:
+        return
+
+    with tempfile.TemporaryDirectory() as directory:
+        document_xml = convert_to_xml(
+            Path(directory),
+            "--- Page 1 ---\nقال تعالى [الكهف: ١٣](١) ثم `a[0](x)` "
+            "و[الموقع](https://example.com).\n",
+        )
+
+    text = "".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", document_xml))
+    assert "[الكهف: ١٣](١)" in text, text
+    assert "a[0](x)" in text, text
+    assert document_xml.count("<w:hyperlink") == 1
+
+
+FIRST_IKHLAS_VERSE = QURAN.ayahs[-15]["text"]
+EPUB_SAMPLE = f"""--- Page 1 ---
+# الباب الأول
+نص[^1] فيه Windows 11.
+--- Footnotes ---
+[^1]: حاشية أولى.
+--- Page 2 ---
+# English Title
+## فصل
+--- Page 3 ---
+تتمة[^1] <u>النص.
+﴿{FIRST_IKHLAS_VERSE}﴾
+--- Footnotes ---
+[^1]: حاشية ثانية.
+--- Page 3 ---
+"""
+
+
+def convert_to_epub(project_dir: Path, markdown_text: str, *options: str) -> dict:
+    """Return the text files of the book that the real conversion produces."""
+    (project_dir / "input.md").write_text(markdown_text, encoding="utf-8")
+    process = run_script(
+        "convert_to_epub.py", ["input.md", "book.epub", *options], project_dir
+    )
+    assert process.returncode == 0, process.stderr
+    with zipfile.ZipFile(project_dir / "book.epub") as book:
+        assert book.infolist()[0].filename == "mimetype"
+        assert book.infolist()[0].compress_type == zipfile.ZIP_STORED
+        texts = {
+            name.removeprefix("EPUB/"): book.read(name).decode("utf-8")
+            for name in book.namelist()
+            if name.endswith((".xhtml", ".opf"))
+        }
+        texts["fonts"] = [name for name in book.namelist() if name.endswith(".ttf")]
+    for name, text in texts.items():
+        if name != "fonts":
+            ElementTree.fromstring(text)
+    return texts
+
+
+def test_epub_links_every_page_heading_and_note() -> None:
+    if convert_to_docx_module.find_pandoc() is None:
+        return
+
+    with tempfile.TemporaryDirectory() as directory:
+        book = convert_to_epub(Path(directory), EPUB_SAMPLE, "--title", "كتاب & آخر")
+
+    pages = re.findall(
+        r'<li><a href="(text/[^#"]+)#(page-[^"]+)">(\d+)</a></li>', book["nav.xhtml"]
+    )
+    assert [number for *_, number in pages] == ["1", "2", "3", "3"]
+    assert len({(name, identifier) for name, identifier, _ in pages}) == 4
+    for name, identifier, number in pages:
+        assert re.search(
+            f'<div id="{identifier}"[^>]*aria-label="{number}"', book[name]
+        )
+    # Page 2 opens with a chapter, so it belongs to the file of that chapter.
+    second = book["text/ch002.xhtml"]
+    assert second.index('id="page-2"') < second.index("<h1")
+    assert "English Title" in book["nav.xhtml"] and "فصل" in book["nav.xhtml"]
+    assert "ocr-page" not in "".join(map(str, book.values()))
+    for name, note in (("ch001", "حاشية أولى."), ("ch002", "حاشية ثانية.")):
+        chapter = book[f"text/{name}.xhtml"]
+        assert 'href="#fn1"' in chapter and 'id="fnref1"' in chapter
+        assert re.search(rf'<a href="#fnref1" role="doc-backlink".*{note}', chapter)
+
+
+def test_epub_marks_direction_language_and_verses() -> None:
+    if convert_to_docx_module.find_pandoc() is None:
+        return
+
+    with tempfile.TemporaryDirectory() as directory:
+        arabic = convert_to_epub(Path(directory), EPUB_SAMPLE)
+    with tempfile.TemporaryDirectory() as directory:
+        german = convert_to_epub(
+            Path(directory),
+            "--- Page 1 ---\n# Das Gebet\nDas Wort صلاة ist arabisch.\n",
+            "--lang",
+            "de-DE",
+        )
+
+    assert 'page-progression-direction="rtl"' in arabic["content.opf"]
+    for name in ("nav.xhtml", "text/ch001.xhtml", "text/ch002.xhtml"):
+        assert 'dir="rtl"' in re.search("<html[^>]*>", arabic[name])[0], name
+    # An English title must not turn the Arabic chapter under it.
+    assert not re.search("<section[^>]* dir=", arabic["text/ch002.xhtml"])
+    assert re.search('<h1[^>]*dir="ltr"', arabic["text/ch002.xhtml"])
+    assert 'lang="en-US"' in arabic["text/ch001.xhtml"]
+    verse_span = f'data-custom-style="Quran">{FIRST_IKHLAS_VERSE}</span>'
+    assert verse_span in arabic["text/ch002.xhtml"]
+    assert len(arabic["fonts"]) == 1 and not german["fonts"]
+    root = re.search("<html[^>]*>", german["text/ch001.xhtml"])[0]
+    assert 'lang="de-DE"' in root and 'dir="ltr"' in root
+    span = re.search("<span[^>]*>صلاة</span>", german["text/ch001.xhtml"])[0]
+    assert 'lang="ar"' in span and 'dir="rtl"' in span
+
+
+def test_epub_replaces_no_file_and_leaves_none_behind() -> None:
+    if convert_to_docx_module.find_pandoc() is None:
+        return
+
+    with tempfile.TemporaryDirectory() as directory:
+        project_dir = Path(directory)
+        convert_to_epub(project_dir, EPUB_SAMPLE)
+        first_book = (project_dir / "book.epub").read_bytes()
+        process = run_script(
+            "convert_to_epub.py", ["input.md", "book.epub"], project_dir
+        )
+
+        assert process.returncode == 1 and "not overwritten" in process.stderr
+        assert (project_dir / "book.epub").read_bytes() == first_book
+        assert sorted(path.name for path in project_dir.iterdir()) == [
+            "book.epub",
+            "input.md",
+        ]
+
+
 TESTS = [
     test_page_ranges_keep_only_document_intersection,
     test_invalid_selection_creates_no_workspace,
@@ -1518,6 +1653,10 @@ TESTS = [
     test_verify_quran_leaves_other_riwayat_untouched,
     test_verify_quran_needs_validated_parts_and_merge_removes_its_report,
     test_word_shows_verified_verses_in_the_embedded_font,
+    test_word_keeps_note_numbers_after_square_brackets,
+    test_epub_links_every_page_heading_and_note,
+    test_epub_marks_direction_language_and_verses,
+    test_epub_replaces_no_file_and_leaves_none_behind,
 ]
 
 
