@@ -9,6 +9,7 @@ from PIL import Image
 
 # Ensure local scripts directory is in sys.path for importing _shared
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _pdf_info import describe_extras  # noqa: E402
 from _shared import (  # noqa: E402
     write_json_atomic,
     parse_pages,
@@ -19,6 +20,8 @@ from _shared import (  # noqa: E402
 
 RENDER_DPI = 200
 MAX_LONG_EDGE_PIXELS = 2400
+# Smaller pages lose diacritics, even when the image behind the text is small.
+MIN_SCAN_EDGE_PIXELS = 1600
 FULL_PAGE_IMAGE_COVERAGE = 0.9
 IMAGE_EXTENSION = ".jpg"
 IMAGE_FORMAT = "JPEG"
@@ -102,10 +105,10 @@ def render_page(
     page = document[page_number - 1]
     longest_page_edge = max(page.rect.width, page.rect.height)
     scan_long_edge = full_page_scan_long_edge(page)
-    long_edge_limit = min(
-        MAX_LONG_EDGE_PIXELS,
-        scan_long_edge if scan_long_edge is not None else MAX_LONG_EDGE_PIXELS,
-    )
+    long_edge_limit = MAX_LONG_EDGE_PIXELS
+    if scan_long_edge is not None:
+        readable_edge = max(scan_long_edge, MIN_SCAN_EDGE_PIXELS)
+        long_edge_limit = min(long_edge_limit, readable_edge)
     zoom = min(RENDER_DPI / 72, long_edge_limit / longest_page_edge)
     rendered_dpi = round(zoom * 72)
     matrix = fitz.Matrix(zoom, zoom)
@@ -366,7 +369,7 @@ def main() -> int:
         "--info_only",
         dest="info_only",
         action="store_true",
-        help="Print page count and exit.",
+        help="Print the page count, links and bookmarks, then exit.",
     )
     args = parser.parse_args()
 
@@ -376,14 +379,16 @@ def main() -> int:
         parts_dir = args.parts_dir.resolve()
 
         document, total_pages = validate_pdf(resolved_pdf)
-        document.close()
-
-        pages = parse_pages(args.pages, total_pages)
-
-        if args.info_only:
-            print(f"Total pages: {total_pages}")
-            print(f"Selected pages: {len(pages)}")
-            return 0
+        with document:
+            pages = parse_pages(args.pages, total_pages)
+            if args.info_only:
+                # Damaged links or outlines would flood the report with warnings.
+                fitz.TOOLS.mupdf_display_errors(False)
+                print(f"Total pages: {total_pages}")
+                print(f"Selected pages: {len(pages)}")
+                for line in describe_extras(document, pages):
+                    print(line)
+                return 0
 
         if not pages:
             raise ValueError("Page selection contains no valid pages.")
@@ -410,4 +415,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Link texts and titles hold characters the Windows console cannot encode.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     raise SystemExit(main())
