@@ -84,6 +84,8 @@ python -m pip install pypdf pymupdf Pillow
 winget install JohnMacFarlane.Pandoc
 ```
 
+وإن كان مثبتاً من قبل، فحدّثه بالأمر `winget upgrade JohnMacFarlane.Pandoc`؛ فالمهارة مجرَّبة على الإصدار 3.15.
+
 ---
 
 ## طريقة الاستخدام

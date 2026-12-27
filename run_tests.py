@@ -1398,11 +1398,13 @@ def test_verify_quran_replaces_only_agreeing_verse_text() -> None:
         assert tuple(path.read_text("utf-8") for path in paths) == expected
         assert "صفحة 2: (مواضع متعددة) المكتوب «يُغْنِيهِمُ»" in first_run.stdout
         assert "صفحة 2: قوس بلا نظير" in first_run.stdout
+        assert "واستُبدل الآن: 5." in first_run.stdout
         saved_report = report_path.read_text("utf-8")
         assert "صفحة 1: «إِنَّ شَانِئَكَ» ←" in saved_report
 
         second_run = run_script("verify_quran.py", ["--apply"], project_dir)
         assert second_run.returncode == 0, second_run.stderr
+        assert "واستُبدل الآن: 0." in second_run.stdout
         assert tuple(path.read_text("utf-8") for path in paths) == expected
         replaced = saved_report.partition("## ما استُبدل")[2]
         assert report_path.read_text("utf-8").endswith(replaced)
@@ -1436,6 +1438,14 @@ def test_verify_quran_corrects_only_likely_slips() -> None:
         assert (len(result.review), result.corrected) == (1, []), quote
     unchanged = verify_quran_module.verify_text(f"{page}﴿{slip}﴾", QURAN, False)
     assert unchanged.text == f"{page}﴿{slip}﴾"
+
+
+def test_verse_split_between_two_parts_is_one_passage() -> None:
+    first_half, second_half = "الْحَمْدُ لِلَّهِ رَبِّ", "الْعَالَمِينَ"
+    parts = (f"--- Page 1 ---\n﴿{first_half}", f"--- Page 2 ---\n{second_half}﴾\n")
+    text = verify_quran_module.PART_BREAK.join(parts)
+    (passage,) = quran_quotes_module.find_quotes(text).passages
+    assert [text[slice(*span)] for span in passage] == [first_half, second_half]
 
 
 def test_verify_quran_leaves_other_riwayat_untouched() -> None:
@@ -1506,12 +1516,13 @@ def test_word_keeps_note_numbers_after_square_brackets() -> None:
     with tempfile.TemporaryDirectory() as directory:
         document_xml = convert_to_xml(
             Path(directory),
-            "--- Page 1 ---\nقال تعالى [الكهف: ١٣](١) ثم `a[0](x)` "
+            "--- Page 1 ---\nقال تعالى [الكهف: ١٣](١) و[الآية](Q:2:255) ثم `a[0](x)` "
             "و[الموقع](https://example.com).\n",
         )
 
     text = "".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", document_xml))
     assert "[الكهف: ١٣](١)" in text, text
+    assert "(Q:2:255)" in text, text
     assert "a[0](x)" in text, text
     assert document_xml.count("<w:hyperlink") == 1
 
@@ -1684,6 +1695,7 @@ TESTS = [
     test_words_with_several_forms_take_the_nearest,
     test_verify_quran_replaces_only_agreeing_verse_text,
     test_verify_quran_corrects_only_likely_slips,
+    test_verse_split_between_two_parts_is_one_passage,
     test_verify_quran_leaves_other_riwayat_untouched,
     test_verify_quran_needs_validated_parts_and_merge_removes_its_report,
     test_word_shows_verified_verses_in_the_embedded_font,

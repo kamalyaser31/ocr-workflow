@@ -20,12 +20,13 @@ PAGE_NOTES = re.compile(
 )
 BRACKET = re.compile("[﴿﴾]")
 AYAH_NUMBER = re.compile(r"﴿(\s*[0-9٠-٩]+\s*)﴾")
-# Verse text, then what may interrupt a verse without ending it. Any other
+# Verse text, then what may interrupt a verse without ending it, including the
+# "\x00" that verify_quran.py puts between two parts of a book. Any other
 # character, such as an ellipsis or an ayah number, separates two passages.
 PASSAGE_PART = re.compile(
     r"(?P<text>[\u0610-\u061a\u0621-\u065f\u0670-\u06d3\u06d6-\u06dc\u06de-\u06ed"
     r"\u08d3-\u08ff \t\u00a0]+)"
-    rf"|(?P<gap>{HIDDEN}+|\[\^[^\]\s]+\]|\*+|</?[a-z][^>]*>|\n>?)"
+    rf"|(?P<gap>{HIDDEN}+|\x00|\[\^[^\]\s]+\]|\*+|</?[a-z][^>]*>|\n>?)"
     r"|\[[^\]]*\]|.",
     re.IGNORECASE | re.DOTALL,
 )

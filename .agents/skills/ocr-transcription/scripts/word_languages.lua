@@ -80,7 +80,11 @@ end
 
 -- "[الكهف: ١٣](١)" is a verse reference and a note number, not a link.
 local function keep_false_link(link)
-  if link.target:match("^%a[%w+.-]*:") or link.target:match("^#") then return nil end
+  local target = link.target:lower()
+  -- Real addresses only, since "Note:5" is no address either.
+  for _, address in ipairs({"^https?://", "^mailto:", "^#"}) do
+    if target:match(address) then return nil end
+  end
   local inlines = pandoc.Inlines {pandoc.Str("[")}
   inlines:extend(link.content)
   inlines:insert(pandoc.Str("](" .. restore_text(link.target) .. ")"))

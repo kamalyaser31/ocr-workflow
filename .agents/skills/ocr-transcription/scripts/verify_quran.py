@@ -123,6 +123,8 @@ def verify_text(text: str, quran: Quran, replaces: bool) -> Verification:
             edits += [(*span, printed) for span, printed in zip(spans, match.texts)]
 
     edits = [edit for edit in edits if text[slice(*edit[:2])] != edit[2]]
+    # The corrected passages have a count of their own.
+    counts["replaced"] = len(edits) - counts["corrected"]
     replaced = [
         on_page(start, f"«{text[start:end]}» ← «{printed}»")
         for start, end, printed in edits
