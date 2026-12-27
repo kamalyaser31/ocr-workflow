@@ -4,13 +4,39 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _quality import FOOTNOTE_REFERENCE  # noqa: E402
 from _shared import FOOTNOTE_DEFINITION, PAGE_MARKER_LINE  # noqa: E402
 
 FOOTNOTE_LABEL = re.compile(r"\[\^([^\]\s]+)\]")
-FOOTNOTES_SEPARATOR_LINE = re.compile(r"^--- Footnotes ---[ \t]*$")
+FOOTNOTES_SEPARATOR_LINE = re.compile(r"^--- Footnotes ---[ \t]*$", re.MULTILINE)
+# CommonMark needs no blank line before headings, lists or footnotes, and never
+# reads a line such as "(1) note" as a list item, unlike Pandoc's own Markdown.
+INPUT_FORMAT = (
+    "commonmark+footnotes+pipe_tables+hard_line_breaks+strikeout+tex_math_dollars"
+)
+RULE_LINE = re.compile(r"^[ \t]*(?:-+|=+)[ \t]*$")
+NUMBERED_ITEM = re.compile(r"^(\d{1,9})[.)][ \t]")
+LIST_CONTENT = re.compile(r"^(?:[ \t]|[-*+][ \t]|$)")
+LIST_BREAK = ["", "<!-- -->", ""]
+CELL_BORDER = re.compile(r"(?<!\\)\|")
+CLOSED_ROW = re.compile(r".(?<!\\)\|$")
+TABLE = re.compile(r"^\|.*\n\|[ \t:|-]+\n(?:\|.*\n)*", re.MULTILINE)
+# Presentation forms are left out: "ﷺ" alone does not make a book Arabic.
+ARABIC_LETTER = re.compile(r"[\u0620-\u064a\u066e-\u06d3\u0750-\u077f\u08a0-\u08c7]")
+LATIN_LETTER = re.compile(r"[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f]")
+# Pandoc's CommonMark reader applies Unicode NFC, which rewrites Quranic marks.
+# word_languages.lua subtracts the same offset to restore the exact text.
+MARK_SHIELD_OFFSET = 0xF0000
+SHIELDED_MARKS = {
+    mark: mark + MARK_SHIELD_OFFSET
+    for mark in (*range(0x0610, 0x061B), *range(0x064B, 0x0660), 0x0670)
+    + (*range(0x06D6, 0x06EE), *range(0x08CA, 0x0900))
+}
+TABLE_PROPERTIES = re.compile(rb"<w:tblPr>(?:<w:tblStyle [^>]*/>)?")
 
 
 def scope_page_content(markdown_text: str, page_word: str) -> str:
@@ -45,6 +71,99 @@ def scope_page_content(markdown_text: str, page_word: str) -> str:
     return "\n".join(converted_lines) + "\n"
 
 
+def separate_blocks(markdown_text: str) -> str:
+    """Add the breaks CommonMark needs to keep tables, rules and numbers."""
+    separated_lines = []
+    previous_line = ""
+    last_number = None
+    for line in markdown_text.splitlines():
+        item = NUMBERED_ITEM.match(line)
+        if item:
+            number = int(item.group(1))
+            # One list always counts by one, so a skipped number needs a new list.
+            if last_number is not None and number != last_number + 1:
+                separated_lines.extend(LIST_BREAK)
+            last_number = number
+        elif not LIST_CONTENT.match(line):
+            last_number = None
+        starts_table = line.startswith("|") and not previous_line.startswith("|")
+        # Directly under text, a rule would turn that text into a heading.
+        if previous_line.strip() and (starts_table or RULE_LINE.match(line)):
+            separated_lines.append("")
+        separated_lines.append(line)
+        previous_line = line
+    return "\n".join(separated_lines) + "\n"
+
+
+def close_table_row(row: str) -> str:
+    """Add the last border when a row was written without it."""
+    row = row.rstrip()
+    return row if CLOSED_ROW.search(row) else f"{row} |"
+
+
+def widen_table_heads(markdown_text: str) -> str:
+    """Give each table head as many cells as its widest row.
+
+    Pandoc drops the cells of any row that is wider than the head.
+    """
+
+    def widen(match: re.Match) -> str:
+        lines = map(close_table_row, match.group(0).splitlines())
+        head, separator, *rows = lines
+        head_width = len(CELL_BORDER.findall(head))
+        widest = max(len(CELL_BORDER.findall(row)) for row in (head, *rows))
+        added_cells = widest - head_width
+        head += "  |" * added_cells
+        separator += " --- |" * added_cells
+        return "\n".join([head, separator, *rows]) + "\n"
+
+    return TABLE.sub(widen, markdown_text)
+
+
+def keep_unlinked_notes(markdown_text: str) -> str:
+    """Leave notes that nothing refers to as text, since Pandoc drops them."""
+    references = set(FOOTNOTE_REFERENCE.findall(markdown_text))
+    defined_labels = set()
+
+    def keep_as_text(match: re.Match) -> str:
+        label = match.group(1)
+        is_linked = label in references and label not in defined_labels
+        defined_labels.add(label)
+        return match.group(0) if is_linked else f"\n\\{match.group(0)}"
+
+    return FOOTNOTE_DEFINITION.sub(keep_as_text, markdown_text)
+
+
+def prepare_markdown(markdown_text: str, page_word: str) -> str:
+    """Return the temporary Markdown that Pandoc reads."""
+    scoped_text = scope_page_content(markdown_text, page_word)
+    separated_text = separate_blocks(keep_unlinked_notes(scoped_text))
+    return widen_table_heads(separated_text).translate(SHIELDED_MARKS)
+
+
+def detect_direction(markdown_text: str) -> str:
+    """Return the direction of the script that most letters belong to."""
+    book_text = FOOTNOTE_LABEL.sub("", PAGE_MARKER_LINE.sub("", markdown_text))
+    book_text = FOOTNOTES_SEPARATOR_LINE.sub("", book_text)
+    arabic_count = len(ARABIC_LETTER.findall(book_text))
+    latin_count = len(LATIN_LETTER.findall(book_text))
+    return "rtl" if arabic_count > latin_count else "ltr"
+
+
+def set_tables_right_to_left(docx_path: str) -> None:
+    """Start table columns from the right, which Pandoc does not do (#7695)."""
+    with zipfile.ZipFile(docx_path) as document:
+        parts = {name: document.read(name) for name in document.namelist()}
+    for name in ("word/document.xml", "word/footnotes.xml"):
+        if name in parts:
+            parts[name] = TABLE_PROPERTIES.sub(
+                lambda match: match.group(0) + b"<w:bidiVisual />", parts[name]
+            )
+    with zipfile.ZipFile(docx_path, "w", zipfile.ZIP_DEFLATED) as document:
+        for name, content in parts.items():
+            document.writestr(name, content)
+
+
 def find_pandoc():
     """Find pandoc in PATH or common installation locations."""
     # Check standard PATH
@@ -74,27 +193,9 @@ def find_pandoc():
     return None
 
 
-def has_arabic(md_path: str) -> bool:
-    """Detect if the input file contains any Arabic characters, raising read errors."""
-    with open(md_path, "r", encoding="utf-8") as markdown_file:
-        while True:
-            chunk = markdown_file.read(65536)
-            if not chunk:
-                break
-            for char in chunk:
-                code_point = ord(char)
-                if (
-                    0x0600 <= code_point <= 0x06FF
-                    or 0x0750 <= code_point <= 0x077F
-                    or 0x08A0 <= code_point <= 0x08FF
-                    or 0xFB50 <= code_point <= 0xFDFF
-                    or 0xFE70 <= code_point <= 0xFEFF
-                ):
-                    return True
-    return False
-
-
-def markdown_to_docx(md_path: str, docx_path: str) -> bool:
+def markdown_to_docx(
+    md_path: str, docx_path: str, direction: str = "auto", language: str = "en-US"
+) -> bool:
     """Converts a Markdown file into a Word Document (.docx) using Pandoc."""
     if not os.path.exists(md_path):
         print(f"Error: Markdown file not found at {md_path}", file=sys.stderr)
@@ -123,14 +224,15 @@ def markdown_to_docx(md_path: str, docx_path: str) -> bool:
         )
         return False
 
-    contains_arabic = has_arabic(md_path)
     script_dir = os.path.dirname(os.path.abspath(__file__))
     reference_doc_path = os.path.join(script_dir, "reference.docx")
 
     output_filename = os.path.splitext(os.path.basename(docx_path))[0]
     with open(md_path, "r", encoding="utf-8-sig") as markdown_file:
         markdown_text = markdown_file.read()
-    page_word = "صفحة" if contains_arabic else "Page"
+    if direction == "auto":
+        direction = detect_direction(markdown_text)
+    page_word = "صفحة" if direction == "rtl" else "Page"
     with tempfile.NamedTemporaryFile(
         "w",
         encoding="utf-8",
@@ -139,7 +241,7 @@ def markdown_to_docx(md_path: str, docx_path: str) -> bool:
         dir=output_dir or ".",
         delete=False,
     ) as prepared_file:
-        prepared_file.write(scope_page_content(markdown_text, page_word))
+        prepared_file.write(prepare_markdown(markdown_text, page_word))
     prepared_md_path = prepared_file.name
 
     temporary_file = tempfile.NamedTemporaryFile(
@@ -157,12 +259,17 @@ def markdown_to_docx(md_path: str, docx_path: str) -> bool:
         "-o",
         temp_docx_path,
         "-f",
-        "markdown-yaml_metadata_block",
+        INPUT_FORMAT,
+        "--lua-filter",
+        os.path.join(script_dir, "word_languages.lua"),
+        "-M",
+        f"dir={direction}",
+        "-M",
+        f"lang={'ar-SA' if direction == 'rtl' else language}",
+        "-M",
+        f"latin-lang={language}",
     ]
-
-    if contains_arabic:
-        pandoc_command.extend(["-M", "dir=rtl"])
-        print("Arabic text detected. Enabled Right-to-Left (RTL) formatting.")
+    print(f"Document direction: {direction}. Latin text language: {language}.")
 
     if os.path.exists(reference_doc_path):
         pandoc_command.extend(["--reference-doc", reference_doc_path])
@@ -174,7 +281,8 @@ def markdown_to_docx(md_path: str, docx_path: str) -> bool:
             pandoc_command,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if completed_process.returncode != 0:
             print(
@@ -189,6 +297,10 @@ def markdown_to_docx(md_path: str, docx_path: str) -> bool:
                 file=sys.stderr,
             )
             return False
+        if completed_process.stderr:
+            print(completed_process.stderr.rstrip(), file=sys.stderr)
+        if direction == "rtl":
+            set_tables_right_to_left(temp_docx_path)
         os.replace(temp_docx_path, docx_path)
         print(f"Success: Converted '{md_path}' to '{docx_path}' using Pandoc.")
         return True
@@ -222,10 +334,22 @@ if __name__ == "__main__":
     parser.add_argument("input_md", help="Path to the input Markdown file.")
     parser.add_argument("output_docx", help="Path to the output Word Document (.docx).")
 
+    parser.add_argument(
+        "--dir",
+        choices=("auto", "ltr", "rtl"),
+        default="auto",
+        help="Document direction (default: auto, by the majority of letters).",
+    )
+    parser.add_argument(
+        "--lang",
+        default="en-US",
+        help="Language of the Latin-script text, e.g. de-DE (default: en-US).",
+    )
+
     args = parser.parse_args()
     try:
-        success = markdown_to_docx(args.input_md, args.output_docx)
-    except (FileExistsError, OSError, UnicodeDecodeError) as error:
+        success = markdown_to_docx(args.input_md, args.output_docx, args.dir, args.lang)
+    except (OSError, UnicodeDecodeError, zipfile.BadZipFile) as error:
         print(f"Error: {error}", file=sys.stderr)
         success = False
     sys.exit(0 if success else 1)
