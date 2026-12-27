@@ -33,6 +33,7 @@ merge_parts_module = load_script("merge_parts_module", "merge_parts.py")
 quality_module = load_script("quality_module", "_quality.py")
 pdf_to_images_module = load_script("pdf_to_images_module", "pdf_to_images.py")
 convert_to_docx_module = load_script("convert_to_docx_module", "convert_to_docx.py")
+convert_to_epub_module = load_script("convert_to_epub_module", "convert_to_epub.py")
 quran_module = load_script("quran_module", "_quran.py")
 quran_quotes_module = load_script("quran_quotes_module", "_quran_quotes.py")
 verify_quran_module = load_script("verify_quran_module", "verify_quran.py")
@@ -1594,6 +1595,18 @@ def test_epub_links_every_page_heading_and_note() -> None:
         assert re.search(rf'<a href="#fnref1" role="doc-backlink".*{note}', chapter)
 
 
+def test_epub_note_has_one_way_back_with_older_pandoc() -> None:
+    # What Pandoc 3.8.3 writes; since 3.9 the note opens with its own text.
+    note = (
+        '<aside epub:type="footnote" role="doc-footnote" id="fn1">\n<p>'
+        '<a href="#fnref1" class="footnote-back" role="doc-backlink">1</a>. '
+        "حاشية أولى.</p>\n</aside>"
+    )
+    chapter = convert_to_epub_module.finish_chapter(note, "rtl")
+    assert chapter.count("<a ") == 1, chapter
+    assert "1.</a> حاشية أولى.</p>" in chapter, chapter
+
+
 def test_epub_marks_direction_language_and_verses() -> None:
     if convert_to_docx_module.find_pandoc() is None:
         return
@@ -1701,6 +1714,7 @@ TESTS = [
     test_word_shows_verified_verses_in_the_embedded_font,
     test_word_keeps_note_numbers_after_square_brackets,
     test_epub_links_every_page_heading_and_note,
+    test_epub_note_has_one_way_back_with_older_pandoc,
     test_epub_marks_direction_language_and_verses,
     test_epub_replaces_no_file_and_leaves_none_behind,
 ]

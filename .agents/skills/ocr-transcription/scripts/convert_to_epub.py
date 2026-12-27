@@ -36,7 +36,11 @@ HEADING_PAGES = re.compile(r'(<h1[^>]*?) data-pages="[^"]*"')
 PAGE_BREAK = re.compile(r'<div id="(page-(\d+)[^"]*)"[^>]* role="doc-pagebreak"')
 HEADING = re.compile(r"<h[1-6][^>]*>(.*?)</h[1-6]>", re.DOTALL)
 FILE_TITLE = re.compile(r"<title>.*?</title>", re.DOTALL)
-FOOTNOTE = re.compile(r'(<aside [^>]*id="fn(\d+)"[^>]*>\s*)(<p>)?')
+# Pandoc before 3.9 opens the note with a link back of its own, which is dropped.
+FOOTNOTE = re.compile(
+    r'(<aside [^>]*id="fn(\d+)"[^>]*>\s*)'
+    r'(<p>(?:<a [^>]*class="footnote-back"[^>]*>\d+</a>\.\s?)?)?'
+)
 LABELS = {
     "rtl": {
         "pages": "صفحات الكتاب المطبوع",
