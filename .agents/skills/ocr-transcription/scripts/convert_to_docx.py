@@ -9,6 +9,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _quality import FOOTNOTE_REFERENCE  # noqa: E402
+from _quran import Quran  # noqa: E402
+from _quran_font import STYLE_NAME, embed_quran_font  # noqa: E402
+from _quran_quotes import find_quotes  # noqa: E402
 from _shared import FOOTNOTE_DEFINITION, PAGE_MARKER_LINE  # noqa: E402
 
 FOOTNOTE_LABEL = re.compile(r"\[\^([^\]\s]+)\]")
@@ -17,6 +20,7 @@ FOOTNOTES_SEPARATOR_LINE = re.compile(r"^--- Footnotes ---[ \t]*$", re.MULTILINE
 # reads a line such as "(1) note" as a list item, unlike Pandoc's own Markdown.
 INPUT_FORMAT = (
     "commonmark+footnotes+pipe_tables+hard_line_breaks+strikeout+tex_math_dollars"
+    "+bracketed_spans"
 )
 RULE_LINE = re.compile(r"^[ \t]*(?:-+|=+)[ \t]*$")
 NUMBERED_ITEM = re.compile(r"^(\d{1,9})[.)][ \t]")
@@ -134,9 +138,30 @@ def keep_unlinked_notes(markdown_text: str) -> str:
     return FOOTNOTE_DEFINITION.sub(keep_as_text, markdown_text)
 
 
+def style_verses(markdown_text: str) -> str:
+    """Give the verse style to the passages written in the Complex's own text.
+
+    Its font draws the common sukun as the sign of a silent letter, so verses in
+    any other encoding, or in another riwayah, keep the font of the book.
+    """
+    if "﴿" not in markdown_text:
+        return markdown_text
+    mushaf_text = Quran().text
+    spans = [
+        span
+        for passage in find_quotes(markdown_text).passages
+        for span in passage
+        if markdown_text[slice(*span)] in mushaf_text
+    ]
+    for start, end in reversed(spans):
+        styled = f'[{markdown_text[start:end]}]{{custom-style="{STYLE_NAME}"}}'
+        markdown_text = markdown_text[:start] + styled + markdown_text[end:]
+    return markdown_text
+
+
 def prepare_markdown(markdown_text: str, page_word: str) -> str:
     """Return the temporary Markdown that Pandoc reads."""
-    scoped_text = scope_page_content(markdown_text, page_word)
+    scoped_text = scope_page_content(style_verses(markdown_text), page_word)
     separated_text = separate_blocks(keep_unlinked_notes(scoped_text))
     return widen_table_heads(separated_text).translate(SHIELDED_MARKS)
 
@@ -150,15 +175,23 @@ def detect_direction(markdown_text: str) -> str:
     return "rtl" if arabic_count > latin_count else "ltr"
 
 
-def set_tables_right_to_left(docx_path: str) -> None:
+def set_tables_right_to_left(parts: dict[str, bytes]) -> None:
     """Start table columns from the right, which Pandoc does not do (#7695)."""
-    with zipfile.ZipFile(docx_path) as document:
-        parts = {name: document.read(name) for name in document.namelist()}
     for name in ("word/document.xml", "word/footnotes.xml"):
         if name in parts:
             parts[name] = TABLE_PROPERTIES.sub(
                 lambda match: match.group(0) + b"<w:bidiVisual />", parts[name]
             )
+
+
+def finish_docx(docx_path: str, direction: str) -> None:
+    """Add to the Word file what Pandoc cannot write."""
+    with zipfile.ZipFile(docx_path) as document:
+        parts = {name: document.read(name) for name in document.namelist()}
+    if direction == "rtl":
+        set_tables_right_to_left(parts)
+    if f'w:styleId="{STYLE_NAME}"'.encode() in parts["word/styles.xml"]:
+        embed_quran_font(parts)
     with zipfile.ZipFile(docx_path, "w", zipfile.ZIP_DEFLATED) as document:
         for name, content in parts.items():
             document.writestr(name, content)
@@ -299,8 +332,7 @@ def markdown_to_docx(
             return False
         if completed_process.stderr:
             print(completed_process.stderr.rstrip(), file=sys.stderr)
-        if direction == "rtl":
-            set_tables_right_to_left(temp_docx_path)
+        finish_docx(temp_docx_path, direction)
         os.replace(temp_docx_path, docx_path)
         print(f"Success: Converted '{md_path}' to '{docx_path}' using Pandoc.")
         return True

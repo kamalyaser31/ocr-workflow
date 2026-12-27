@@ -1,0 +1,3 @@
+# The recorded SHA-256 holds only while git leaves the bytes untouched.
+.agents/skills/ocr-transcription/assets/hafs-v3.0.json -text
+*.ttf binary

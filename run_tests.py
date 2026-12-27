@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import os
@@ -31,6 +32,10 @@ merge_parts_module = load_script("merge_parts_module", "merge_parts.py")
 quality_module = load_script("quality_module", "_quality.py")
 pdf_to_images_module = load_script("pdf_to_images_module", "pdf_to_images.py")
 convert_to_docx_module = load_script("convert_to_docx_module", "convert_to_docx.py")
+quran_module = load_script("quran_module", "_quran.py")
+quran_quotes_module = load_script("quran_quotes_module", "_quran_quotes.py")
+quran_font_module = load_script("quran_font_module", "_quran_font.py")
+QURAN = quran_module.Quran()
 
 
 def assert_raises(expected_exception, operation):
@@ -805,13 +810,13 @@ def convert_to_xml(project_dir: Path, markdown_text: str, *options: str) -> str:
         "convert_to_docx.py", ["input.md", "output.docx", *options], project_dir
     )
     assert process.returncode == 0, process.stderr
-    docx_path = project_dir / "output.docx"
+    # Renamed, so that the next conversion of the same test may write its file.
+    docx_path = (project_dir / "output.docx").replace(project_dir / "converted.docx")
     with zipfile.ZipFile(docx_path) as docx_archive:
         parts = [
             docx_archive.read(f"word/{name}.xml").decode("utf-8")
             for name in ("document", "footnotes")
         ]
-    docx_path.unlink()
     return "".join(parts)
 
 
@@ -1233,6 +1238,233 @@ def test_pdf_to_images_resumes_state_without_color_mode_as_rgb() -> None:
     in_temporary_project(scenario)
 
 
+def printed_form(quote: str) -> str:
+    """Return the text of the Complex for a quote that must agree with it."""
+    match = QURAN.compare((quote,))
+    assert match.kind == "agrees", (quote, match)
+    return match.texts[0]
+
+
+def test_bundled_quran_files_are_the_published_ones() -> None:
+    fingerprints = {
+        quran_module.QURAN_PATH: (
+            "b997f86a88bca78d45f9b1b75b5d4fe0b783c29791d5609931542f33121a9baa"
+        ),
+        quran_font_module.FONT_PATH: (
+            "5c47602425fb4190327ab9e1a2e8ed2f53dceaf595d8ccc29ac32b8b209ad398"
+        ),
+    }
+    for path, fingerprint in fingerprints.items():
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == fingerprint
+
+
+def test_every_ayah_agrees_with_itself() -> None:
+    assert len(QURAN.ayahs) == 6236
+    for ayah in QURAN.ayahs:
+        assert printed_form(ayah["text"]) == ayah["text"]
+
+
+def test_agreeing_quotes_take_the_text_of_the_complex() -> None:
+    def ayah_text(surah: int, ayah: int) -> str:
+        return next(
+            record["text"]
+            for record in QURAN.ayahs
+            if (record["surah"], record["ayah"]) == (surah, ayah)
+        )
+
+    whole = "إن الذين كفروا سواء عليهم أأنذرتهم أم لم تنذرهم لا يؤمنون"
+    assert printed_form(whole) == ayah_text(2, 6)
+    part = printed_form("خَتَمَ اللَّهُ عَلَىٰ قُلُوبِهِمْ")
+    assert ayah_text(2, 7).startswith(part)
+    two_ayahs = "فَصَلِّ لِرَبِّكَ وَانْحَرْ إِنَّ شَانِئَكَ هُوَ الْأَبْتَرُ"
+    assert printed_form(two_ayahs) == f"{ayah_text(108, 2)} {ayah_text(108, 3)}"
+    # The conjunction is often left out of a quotation.
+    assert ayah_text(108, 2).endswith(printed_form("انْحَرْ"))
+
+
+def test_basmala_is_read_apart_from_the_first_verse() -> None:
+    text = "﴿بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ\nقُلْ هُوَ اللَّهُ أَحَدٌ﴾"
+    passages = quran_quotes_module.find_quotes(text).passages
+    quotes = [text[slice(*span)] for passage in passages for span in passage]
+    assert len(passages) == 2
+    assert [QURAN.compare((quote,)).kind for quote in quotes] == ["agrees"] * 2
+
+
+def test_different_letters_and_marks_are_never_replaced() -> None:
+    differing = {
+        "يَظْلَمُونَ": "",
+        "إِلَّا لِمَا ظَهَرَ مِنْهَا": "24:31",
+        "جَهَارًا": "71:8",
+        "يُغْنِيهِمُ": "",
+        "مَلِكِ يَوْمِ الدِّينِ": "1:4",
+        "وَلَمَن دَخَلَ": "71:28",
+        "إِذَا كَرَّةٌ": "79:12",
+    }
+    for quote, place in differing.items():
+        match = QURAN.compare((quote,))
+        assert (match.kind, match.texts) == ("differs", ()), (quote, match)
+        assert match.place == place, (quote, match)
+    assert QURAN.compare(("زيد بن حارثة",)).kind == "absent"
+
+
+def test_spelling_differences_are_not_reported() -> None:
+    quotes = (
+        "يَرْجُو",
+        "أُولُو الْأَلْبَابِ",
+        "مُلَاقُو رَبِّهِمْ",
+        "فَاسْأَلُوا أَهْلَ الذِّكْرِ",
+        "الْأُمِّيِّينَ",
+        "يُحْيِي",
+        "الرِّبَا",
+        "نَبَأُ الَّذِينَ",
+        "جَاؤُوا",
+        "اللَّائِي",
+        "أَنْ لَا تَعْبُدُوا",
+        "رَّبِّهِمْ",
+        "لاَ",
+        "اللَّيْلِ",
+        "شَيْئًا",
+        "الْآخِرَةِ",
+        "هَؤُلَاءِ",
+        "الصَّلَٰوةَ",
+        "هَذَا رَبِّي",
+        "رِیحُكُمْ",
+    )
+    for quote in quotes:
+        match = QURAN.compare((quote,))
+        assert match.kind in ("agrees", "ambiguous"), (quote, match)
+
+
+def test_words_with_several_forms_take_the_nearest() -> None:
+    assert "\u0651" in printed_form("لَّكُمْ")
+    assert "\u0651" not in printed_form("لَكُمْ")
+    # Without marks, "من" may be either of two words.
+    assert QURAN.compare(("من",)).kind == "ambiguous"
+    # The place is named only when there is no other.
+    assert QURAN.compare(("لَكُمْ",)).place == ""
+    assert QURAN.compare(("شَانِئَكَ",)).place == "108:3"
+
+
+def write_verified_parts(project_dir: Path, *part_texts: str) -> list[Path]:
+    """Create a run whose parts passed the validation."""
+    parts_dir = project_dir / "output_parts"
+    parts_dir.mkdir()
+    chunks = [completed_chunk(part, part) for part in range(1, len(part_texts) + 1)]
+    write_progress(parts_dir / "progress.json", chunks)
+    paths = [parts_dir / chunk["output_file"] for chunk in chunks]
+    for path, part_text in zip(paths, part_texts):
+        path.write_text(part_text, encoding="utf-8")
+    return paths
+
+
+SPLIT_VERSE_PARTS = (
+    "--- Page 1 ---\nقَالَ مُؤَلِّفُهُ: ﴿إِنَّ شَانِئَكَ[^p1-1]\n\n"
+    "--- Footnotes ---\n[^p1-1]: مثل ﴿قُلْ هُوَ اللَّهُ أَحَدٌ﴾ مِنْهُ.\n",
+    "--- Page 2 ---\nهُوَ الْأَبْتَرُ﴾ ثُمَّ ﴿يُغْنِيهِمُ اللَّهُ﴾ "
+    "و﴿اللَّهُ الصَّمَدُ ﴿٢﴾ لَمْ يَلِدْ وَلَمْ يُولَدْ﴾.\n"
+    "ثُمَّ ﴿قَالَ كَلَامًا بِلَا قَوْسٍ.\n",
+)
+
+
+def test_verify_quran_replaces_only_agreeing_verse_text() -> None:
+    def scenario(project_dir: Path) -> None:
+        paths = write_verified_parts(project_dir, *SPLIT_VERSE_PARTS)
+        report_path = project_dir / "output_parts" / "quran_report.md"
+        report = run_script("verify_quran.py", [], project_dir)
+        assert report.returncode == 0, report.stderr
+        assert [path.read_text("utf-8") for path in paths] == list(SPLIT_VERSE_PARTS)
+
+        first_run = run_script("verify_quran.py", ["--apply"], project_dir)
+        assert first_run.returncode == 0, first_run.stderr
+        expected = (
+            SPLIT_VERSE_PARTS[0]
+            .replace("إِنَّ شَانِئَكَ", printed_form("إِنَّ شَانِئَكَ"))
+            .replace(
+                "قُلْ هُوَ اللَّهُ أَحَدٌ", printed_form("قُلْ هُوَ اللَّهُ أَحَدٌ")
+            ),
+            SPLIT_VERSE_PARTS[1]
+            .replace("هُوَ الْأَبْتَرُ", printed_form("هُوَ الْأَبْتَرُ"))
+            .replace("اللَّهُ الصَّمَدُ", printed_form("اللَّهُ الصَّمَدُ"))
+            .replace(
+                "لَمْ يَلِدْ وَلَمْ يُولَدْ", printed_form("لَمْ يَلِدْ وَلَمْ يُولَدْ")
+            ),
+        )
+        assert tuple(path.read_text("utf-8") for path in paths) == expected
+        assert "صفحة 2: (مواضع متعددة) المكتوب «يُغْنِيهِمُ»" in first_run.stdout
+        assert "صفحة 2: قوس بلا نظير" in first_run.stdout
+        saved_report = report_path.read_text("utf-8")
+        assert "صفحة 1: «إِنَّ شَانِئَكَ» ←" in saved_report
+
+        second_run = run_script("verify_quran.py", ["--apply"], project_dir)
+        assert second_run.returncode == 0, second_run.stderr
+        assert tuple(path.read_text("utf-8") for path in paths) == expected
+        replaced = saved_report.partition("## ما استُبدل")[2]
+        assert report_path.read_text("utf-8").endswith(replaced)
+
+    in_temporary_project(scenario)
+
+
+def test_verify_quran_leaves_other_riwayat_untouched() -> None:
+    def scenario(project_dir: Path) -> None:
+        paths = write_verified_parts(project_dir, *SPLIT_VERSE_PARTS)
+        options = ["--apply", "--riwayah", "other"]
+        completed = run_script("verify_quran.py", options, project_dir)
+        assert completed.returncode == 0, completed.stderr
+        assert [path.read_text("utf-8") for path in paths] == list(SPLIT_VERSE_PARTS)
+        report_path = project_dir / "output_parts" / "quran_report.md"
+        assert "يُغْنِيهِمُ" in report_path.read_text("utf-8")
+
+    in_temporary_project(scenario)
+
+
+def test_verify_quran_needs_validated_parts_and_merge_removes_its_report() -> None:
+    def scenario(project_dir: Path) -> None:
+        text = "--- Page 1 ---\n﴿اللَّهُ الصَّمَدُ﴾\n"
+        write_verified_parts(project_dir, text)
+        progress_path = project_dir / "output_parts" / "progress.json"
+        state = progress_path.read_text("utf-8")
+        progress_path.write_text(state.replace("completed", "pending"), "utf-8")
+        assert run_script("verify_quran.py", [], project_dir).returncode == 1
+
+        progress_path.write_text(state, "utf-8")
+        assert run_script("verify_quran.py", [], project_dir).returncode == 0
+        assert merge_parts_module.merge_parts(progress_path)
+        assert not list(progress_path.parent.iterdir())
+
+    in_temporary_project(scenario)
+
+
+def test_word_shows_verified_verses_in_the_embedded_font() -> None:
+    if convert_to_docx_module.find_pandoc() is None:
+        return
+
+    def scenario(project_dir: Path) -> None:
+        verse = printed_form("لَا يَظْلِمُ النَّاسَ شَيْئًا")
+        text = f"--- Page 1 ---\nقال: ﴿{verse}﴾ وقرئ ﴿مَلْكِ﴾ في Hafs.\n"
+        document_xml = convert_to_xml(project_dir, text)
+        # The brackets stay outside: the font has no glyph for them.
+        assert f">{verse}</w:t>" in document_xml
+        assert '<w:rStyle w:val="Quran" />' in run_properties(document_xml, verse)
+        assert "<w:rtl />" in run_properties(document_xml, verse)
+        assert "Quran" not in run_properties(document_xml, "مَلْكِ")
+        assert "en-US" in run_properties(document_xml, "Hafs")
+        with zipfile.ZipFile(project_dir / "converted.docx") as document:
+            embedded = document.read("word/fonts/quran.odttf")
+            font_table = document.read("word/fontTable.xml").decode("utf-8")
+            assert "<w:embedTrueTypeFonts />" in document.read(
+                "word/settings.xml"
+            ).decode("utf-8")
+        key = bytes.fromhex(
+            re.search(r'fontKey="{([^}]+)}', font_table)[1].replace("-", "")
+        )
+        head = bytes(
+            byte ^ key[15 - index % 16] for index, byte in enumerate(embedded[:32])
+        )
+        assert head + embedded[32:] == quran_font_module.FONT_PATH.read_bytes()
+
+    in_temporary_project(scenario)
+
+
 TESTS = [
     test_page_ranges_keep_only_document_intersection,
     test_invalid_selection_creates_no_workspace,
@@ -1275,6 +1507,17 @@ TESTS = [
     test_word_keeps_structure_without_blank_lines,
     test_word_direction_and_languages_follow_the_text,
     test_word_keeps_foreign_phrases_whole_without_their_punctuation,
+    test_bundled_quran_files_are_the_published_ones,
+    test_every_ayah_agrees_with_itself,
+    test_agreeing_quotes_take_the_text_of_the_complex,
+    test_basmala_is_read_apart_from_the_first_verse,
+    test_different_letters_and_marks_are_never_replaced,
+    test_spelling_differences_are_not_reported,
+    test_words_with_several_forms_take_the_nearest,
+    test_verify_quran_replaces_only_agreeing_verse_text,
+    test_verify_quran_leaves_other_riwayat_untouched,
+    test_verify_quran_needs_validated_parts_and_merge_removes_its_report,
+    test_word_shows_verified_verses_in_the_embedded_font,
 ]
 
 
