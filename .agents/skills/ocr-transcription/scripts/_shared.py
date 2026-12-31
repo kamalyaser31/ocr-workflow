@@ -11,6 +11,7 @@ PAGE_MARKER_LINE = re.compile(r"^--- Page ([0-9]+) ---[ \t]*\r?$", re.MULTILINE)
 FOOTNOTE_DEFINITION = re.compile(r"^\[\^([^\]\s]+)\]:", re.MULTILINE)
 # Written by verify_quran.py, and removed with the other intermediates.
 QURAN_REPORT_FILENAME = "quran_report.md"
+SAMPLE_FILENAME = "sample.pdf"
 
 
 def write_json_atomic(path: Path | str, payload: dict) -> None:

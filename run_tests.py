@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from xml.etree import ElementTree
 
 from PIL import Image
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 SCRIPTS_DIR = PROJECT_ROOT / ".agents" / "skills" / "ocr-transcription" / "scripts"
@@ -1093,6 +1093,7 @@ def test_book_decisions_survive_until_cleanup() -> None:
         output_dir = project_dir / "output_parts"
         decisions_path = output_dir / "book_decisions.md"
         decisions_path.write_text("الباب #", encoding="utf-8")
+        (output_dir / "sample.pdf").write_bytes(b"sample")
 
         pdf_to_images_module.render_images(request)
         assert decisions_path.read_text(encoding="utf-8") == "الباب #"
@@ -1108,6 +1109,61 @@ def test_book_decisions_survive_until_cleanup() -> None:
         assert not list(output_dir.iterdir())
 
     in_temporary_project(scenario)
+
+
+def split_book_with_numbered_widths(project_dir: Path, pages: str) -> Path:
+    """Split a 60-page book whose page N is 100 + N points wide."""
+    writer = PdfWriter()
+    for page_number in range(1, 61):
+        writer.add_blank_page(width=100 + page_number, height=72)
+    pdf_path = project_dir / "book.pdf"
+    with pdf_path.open("wb") as pdf_file:
+        writer.write(pdf_file)
+    result = run_script("splitt_pdf.py", [str(pdf_path), "--pages", pages], project_dir)
+    assert result.returncode == 0, result.stderr
+    return project_dir / "output_parts" / "sample.pdf"
+
+
+def sampled_book_pages(sample_path: Path) -> list[int]:
+    return [int(page.mediabox.width) - 100 for page in PdfReader(sample_path).pages]
+
+
+def test_sample_holds_requested_pages_and_maps_them() -> None:
+    def verify_sample(project_dir: Path) -> None:
+        sample_path = split_book_with_numbered_widths(project_dir, "1-40")
+        # Page 55 is outside the selection, like a printed table of contents.
+        result = run_script("sample_pages.py", ["--pages", "27-29,3,55"], project_dir)
+        assert result.returncode == 0, result.stderr
+        assert sampled_book_pages(sample_path) == [3, 27, 28, 29, 55]
+        assert "Sample pages 2-4 = book pages 27-29" in result.stdout
+        assert "Sample pages 5-5 = book pages 55-55" in result.stdout
+
+    in_temporary_project(verify_sample)
+
+
+def test_default_sample_stays_in_the_selection() -> None:
+    def verify_sample(project_dir: Path) -> None:
+        sample_path = split_book_with_numbered_widths(project_dir, "11-50")
+        result = run_script("sample_pages.py", [], project_dir)
+        assert result.returncode == 0, result.stderr
+        expected = [*range(11, 15), *range(29, 33), *range(47, 51)]
+        assert sampled_book_pages(sample_path) == expected
+
+    in_temporary_project(verify_sample)
+
+
+def test_sample_refusals_write_nothing() -> None:
+    def verify_refusals(project_dir: Path) -> None:
+        result = run_script("sample_pages.py", ["--pages", "1-4"], project_dir)
+        assert result.returncode == 1 and "Split the PDF first" in result.stderr
+        assert not (project_dir / "output_parts").exists()
+
+        sample_path = split_book_with_numbered_widths(project_dir, "1-60")
+        result = run_script("sample_pages.py", ["--pages", "1-21"], project_dir)
+        assert result.returncode == 1 and "at most 20" in result.stderr
+        assert not sample_path.exists()
+
+    in_temporary_project(verify_refusals)
 
 
 def test_merge_prints_decisions_before_deleting_them() -> None:
@@ -1749,6 +1805,9 @@ TESTS = [
     test_mixed_heading_forms_are_reported_with_pages,
     test_book_decisions_survive_until_cleanup,
     test_merge_prints_decisions_before_deleting_them,
+    test_sample_holds_requested_pages_and_maps_them,
+    test_default_sample_stays_in_the_selection,
+    test_sample_refusals_write_nothing,
     test_full_page_image_sets_a_readable_page_size,
     test_info_only_lists_authored_links_and_bookmarks,
     test_word_keeps_structure_without_blank_lines,

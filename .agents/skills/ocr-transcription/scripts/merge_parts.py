@@ -8,6 +8,7 @@ from pathlib import Path, PureWindowsPath
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _shared import (  # noqa: E402
     QURAN_REPORT_FILENAME,
+    SAMPLE_FILENAME,
     write_json_atomic,
     write_text_atomic,
 )
@@ -157,6 +158,7 @@ def cleanup_completed_run(
 
     (output_parts_dir / BOOK_DECISIONS_FILENAME).unlink(missing_ok=True)
     (output_parts_dir / QURAN_REPORT_FILENAME).unlink(missing_ok=True)
+    (output_parts_dir / SAMPLE_FILENAME).unlink(missing_ok=True)
     progress_path.unlink()
 
 
