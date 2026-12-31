@@ -1,4 +1,4 @@
-"""Validate, verify verses, merge and convert to Word in one command."""
+"""Validate, verify verses, merge and convert the book in one command."""
 
 import argparse
 import json
@@ -48,8 +48,21 @@ def finish_book(args: argparse.Namespace) -> int:
     progress_data = json.loads(progress_path.read_text(encoding="utf-8"))
     merged_name = args.output_name or progress_data["final_filename"]
     merged_path = Path("md") / merged_name
-    word_path = Path("word") / f"{merged_path.stem}.docx"
-    for output_path in (merged_path, word_path):
+    layout = ["--dir", args.dir, "--lang", args.lang]
+    # Each converter with its output and its own options.
+    conversions = [
+        ("convert_to_docx.py", Path("word") / f"{merged_path.stem}.docx", layout)
+    ]
+    if args.epub:
+        conversions.append(
+            (
+                "convert_to_epub.py",
+                Path("epub") / f"{merged_path.stem}.epub",
+                ["--title", args.epub, *layout],
+            )
+        )
+    output_paths = [merged_path, *(path for _, path, _ in conversions)]
+    for output_path in output_paths:
         if output_path.exists():
             raise FileExistsError(
                 f"{output_path} already exists. Choose another --output-name."
@@ -62,21 +75,14 @@ def finish_book(args: argparse.Namespace) -> int:
 
     reason = review_reason(progress_path, merged_path)
     if reason:
-        print(
-            f"\nPaused before Word: {reason}, then run convert_to_docx.py "
-            f'"{merged_path.as_posix()}" "{word_path.as_posix()}".'
-        )
+        print(f"\nPaused before Word: {reason}, then run:")
+        for script_name, output_path, options in conversions:
+            paths = f'"{merged_path.as_posix()}" "{output_path.as_posix()}"'
+            print(script_name, paths, subprocess.list2cmdline(options))
         return NEEDS_REVIEW_EXIT_CODE
-    run_step(
-        "convert_to_docx.py",
-        str(merged_path),
-        str(word_path),
-        "--dir",
-        args.dir,
-        "--lang",
-        args.lang,
-    )
-    print(f"\nFinished: {merged_path.as_posix()} and {word_path.as_posix()}")
+    for script_name, output_path, options in conversions:
+        run_step(script_name, str(merged_path), str(output_path), *options)
+    print("\nFinished:", *(path.as_posix() for path in output_paths), sep="\n")
     return 0
 
 
@@ -91,10 +97,13 @@ def main() -> int:
     )
     parser.add_argument("--output-name", help="Final Markdown filename override.")
     parser.add_argument(
+        "--epub", metavar="TITLE", help="Also make an EPUB with this book title."
+    )
+    parser.add_argument(
         "--dir",
         choices=("auto", "ltr", "rtl"),
         default="auto",
-        help="Word document direction (default: auto).",
+        help="Direction of the outputs (default: auto).",
     )
     parser.add_argument(
         "--lang",

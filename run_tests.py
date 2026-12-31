@@ -1217,6 +1217,32 @@ def test_finish_book_pauses_before_word_for_review() -> None:
     pause("### تذكر\nمتن\n### تذكر\nمتن\n**تذكر**\nمتن", keeps_files=False)
 
 
+def test_finish_book_makes_the_epub_only_when_chosen() -> None:
+    def scenario(project_dir: Path) -> None:
+        write_transcribed_part(project_dir, "نص عربي")
+        options = ["--epub", "كتاب التجربة"]
+        result = run_script("finish_book.py", options, project_dir)
+        assert result.returncode == 0, result.stderr
+        with zipfile.ZipFile(project_dir / "epub" / "book.epub") as book:
+            package = next(name for name in book.namelist() if name.endswith(".opf"))
+            assert "كتاب التجربة" in book.read(package).decode("utf-8")
+
+    def paused(project_dir: Path) -> None:
+        write_transcribed_part(project_dir, "﴿ناقص")
+        options = ["--epub", "كتاب التجربة"]
+        result = run_script("finish_book.py", options, project_dir)
+        assert result.returncode == 3, result.stderr
+        assert 'convert_to_epub.py "md/book.md" "epub/book.epub"' in result.stdout
+
+    def without_epub(project_dir: Path) -> None:
+        write_transcribed_part(project_dir, "نص عربي")
+        assert run_script("finish_book.py", [], project_dir).returncode == 0
+        assert not (project_dir / "epub").exists()
+
+    for operation in (scenario, paused, without_epub):
+        in_temporary_project(operation)
+
+
 def test_finish_book_keeps_corrections_made_after_validation() -> None:
     def scenario(project_dir: Path) -> None:
         write_transcribed_part(project_dir, "نص ناقص")
@@ -1896,6 +1922,7 @@ TESTS = [
     test_sample_refusals_write_nothing,
     test_finish_book_runs_every_step_with_the_chosen_riwayah,
     test_finish_book_pauses_before_word_for_review,
+    test_finish_book_makes_the_epub_only_when_chosen,
     test_finish_book_keeps_corrections_made_after_validation,
     test_finish_book_stops_at_the_first_failure,
     test_full_page_image_sets_a_readable_page_size,
