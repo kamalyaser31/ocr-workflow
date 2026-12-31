@@ -85,8 +85,9 @@ def main() -> int:
     parser.add_argument(
         "--riwayah",
         choices=("hafs", "other"),
-        required=True,
-        help="With 'hafs', verses are corrected; with 'other', only reported.",
+        default="hafs",
+        help="With 'hafs' (default), verses are corrected; with 'other', only "
+        "reported.",
     )
     parser.add_argument("--output-name", help="Final Markdown filename override.")
     parser.add_argument(

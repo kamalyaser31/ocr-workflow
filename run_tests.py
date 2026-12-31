@@ -1180,12 +1180,12 @@ def write_transcribed_part(project_dir: Path, body: str) -> None:
 def test_finish_book_runs_every_step_with_the_chosen_riwayah() -> None:
     printed = "﴿مَلِكِ يَوْمِ الدِّينِ إِيَّاكَ نَعْبُدُ﴾"
 
-    def finish(riwayah: str) -> str:
+    def finish(*options: str) -> str:
         texts = []
 
         def scenario(project_dir: Path) -> None:
             write_transcribed_part(project_dir, printed)
-            result = run_script("finish_book.py", ["--riwayah", riwayah], project_dir)
+            result = run_script("finish_book.py", [*options], project_dir)
             assert result.returncode == 0, result.stderr
             assert (project_dir / "word" / "book.docx").is_file()
             assert not list((project_dir / "output_parts").iterdir())
@@ -1195,8 +1195,8 @@ def test_finish_book_runs_every_step_with_the_chosen_riwayah() -> None:
         in_temporary_project(scenario)
         return texts[0]
 
-    assert printed not in finish("hafs")
-    assert printed in finish("other")
+    assert printed not in finish()
+    assert printed in finish("--riwayah", "other")
 
 
 def test_finish_book_pauses_before_word_for_review() -> None:
