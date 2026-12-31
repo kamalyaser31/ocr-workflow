@@ -76,7 +76,7 @@
 $env:PYTHONIOENCODING="utf-8"; python -B run_tests.py
 ```
 
-النتيجة الحالية: `68 passed, 0 failed`.
+النتيجة الحالية: `69 passed, 0 failed`.
 
 ## الإصدار
 

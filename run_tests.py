@@ -1217,6 +1217,22 @@ def test_finish_book_pauses_before_word_for_review() -> None:
     pause("### تذكر\nمتن\n### تذكر\nمتن\n**تذكر**\nمتن", keeps_files=False)
 
 
+def test_finish_book_keeps_corrections_made_after_validation() -> None:
+    def scenario(project_dir: Path) -> None:
+        write_transcribed_part(project_dir, "نص ناقص")
+        assert run_script("validate_chunk.py", ["--all"], project_dir).returncode == 0
+        part_path = project_dir / "output_parts" / "part_1_output.md"
+        text = part_path.read_text(encoding="utf-8")
+        part_path.write_text(text.replace("ناقص", "كامل"), encoding="utf-8")
+
+        result = run_script("finish_book.py", ["--riwayah", "hafs"], project_dir)
+        assert result.returncode == 0, result.stderr
+        merged_path = project_dir / "md" / "book.md"
+        assert "نص كامل" in merged_path.read_text(encoding="utf-8")
+
+    in_temporary_project(scenario)
+
+
 def test_finish_book_stops_at_the_first_failure() -> None:
     def scenario(project_dir: Path) -> None:
         write_transcribed_part(project_dir, "")
@@ -1880,6 +1896,7 @@ TESTS = [
     test_sample_refusals_write_nothing,
     test_finish_book_runs_every_step_with_the_chosen_riwayah,
     test_finish_book_pauses_before_word_for_review,
+    test_finish_book_keeps_corrections_made_after_validation,
     test_finish_book_stops_at_the_first_failure,
     test_full_page_image_sets_a_readable_page_size,
     test_info_only_lists_authored_links_and_bookmarks,
