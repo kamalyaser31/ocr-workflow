@@ -1166,6 +1166,76 @@ def test_sample_refusals_write_nothing() -> None:
     in_temporary_project(verify_refusals)
 
 
+def write_transcribed_part(project_dir: Path, body: str) -> None:
+    """Leave a one-page run as it is once its transcription is done."""
+    output_dir = project_dir / "output_parts"
+    output_dir.mkdir()
+    chunk = {**completed_chunk(1, 1), "status": "pending", "output_file": ""}
+    write_progress(output_dir / "progress.json", [chunk])
+    (output_dir / "part_1_temp.md").write_text(
+        f"--- Page 1 ---\n{body}\n", encoding="utf-8"
+    )
+
+
+def test_finish_book_runs_every_step_with_the_chosen_riwayah() -> None:
+    printed = "﴿مَلِكِ يَوْمِ الدِّينِ إِيَّاكَ نَعْبُدُ﴾"
+
+    def finish(riwayah: str) -> str:
+        texts = []
+
+        def scenario(project_dir: Path) -> None:
+            write_transcribed_part(project_dir, printed)
+            result = run_script("finish_book.py", ["--riwayah", riwayah], project_dir)
+            assert result.returncode == 0, result.stderr
+            assert (project_dir / "word" / "book.docx").is_file()
+            assert not list((project_dir / "output_parts").iterdir())
+            merged_path = project_dir / "md" / "book.md"
+            texts.append(merged_path.read_text(encoding="utf-8"))
+
+        in_temporary_project(scenario)
+        return texts[0]
+
+    assert printed not in finish("hafs")
+    assert printed in finish("other")
+
+
+def test_finish_book_pauses_before_word_for_review() -> None:
+    def pause(body: str, keeps_files: bool) -> None:
+        def scenario(project_dir: Path) -> None:
+            write_transcribed_part(project_dir, body)
+            result = run_script("finish_book.py", ["--riwayah", "hafs"], project_dir)
+            assert result.returncode == 3, result.stderr
+            assert "Paused before Word" in result.stdout
+            assert (project_dir / "md" / "book.md").is_file()
+            assert not (project_dir / "word").exists()
+            progress_path = project_dir / "output_parts" / "progress.json"
+            assert progress_path.exists() == keeps_files
+
+        in_temporary_project(scenario)
+
+    pause("﴿ناقص", keeps_files=True)
+    pause("### تذكر\nمتن\n### تذكر\nمتن\n**تذكر**\nمتن", keeps_files=False)
+
+
+def test_finish_book_stops_at_the_first_failure() -> None:
+    def scenario(project_dir: Path) -> None:
+        write_transcribed_part(project_dir, "")
+        result = run_script("finish_book.py", ["--riwayah", "hafs"], project_dir)
+        assert result.returncode == 1
+        assert "validate_chunk.py failed" in result.stderr
+        assert "verify_quran.py" not in result.stdout
+        assert not (project_dir / "md").exists()
+
+        # An earlier Word file is found before any step runs.
+        (project_dir / "word").mkdir()
+        (project_dir / "word" / "book.docx").write_bytes(b"earlier")
+        result = run_script("finish_book.py", ["--riwayah", "hafs"], project_dir)
+        assert result.returncode == 1 and "already exists" in result.stderr
+        assert "validate_chunk.py" not in result.stdout
+
+    in_temporary_project(scenario)
+
+
 def test_merge_prints_decisions_before_deleting_them() -> None:
     def scenario(project_dir: Path) -> None:
         output_dir = project_dir / "output_parts"
@@ -1808,6 +1878,9 @@ TESTS = [
     test_sample_holds_requested_pages_and_maps_them,
     test_default_sample_stays_in_the_selection,
     test_sample_refusals_write_nothing,
+    test_finish_book_runs_every_step_with_the_chosen_riwayah,
+    test_finish_book_pauses_before_word_for_review,
+    test_finish_book_stops_at_the_first_failure,
     test_full_page_image_sets_a_readable_page_size,
     test_info_only_lists_authored_links_and_bookmarks,
     test_word_keeps_structure_without_blank_lines,

@@ -94,7 +94,7 @@ winget install JohnMacFarlane.Pandoc
 
 ١. ضع ملف الـ PDF داخل `pdf/` أو مرر مساره الخارجي؛ فموضع المصدر لا يغير موضع المخرجات.
 ٢. اطلب تفريغ الملف في الدردشة بذكر مساره ونطاق الصفحات إن رغبت (مثل: "فرغ صفحات 5-10 من ملف `pdf/input.pdf`").
-٣. في الكتاب الذي يزيد على 20 صفحة، راجع قائمة موجزة بقرارات تنسيقه (كمراتب العناوين وصيغة الصناديق)، ووافق عليها أو عدّلها قبل بدء التفريغ؛ فتتفق أجزاء الكتاب كلها.
+٣. في الكتاب الذي يزيد على 20 صفحة، راجع قائمة موجزة بقرارات تنسيقه (كمراتب العناوين وصيغة الصناديق)، ووافق عليها أو عدّلها قبل بدء التفريغ؛ فتتفق أجزاء الكتاب كلها. ومعها رواية آياته، وسؤال عن مقارنة صفحة من كل جزء بأصلها بعد التفريغ.
 ٤. احصل على الملفات الجاهزة مباشرة من مجلدي `md/` و`word/` بعد انتهاء المعالجة التلقائية.
 ٥. إن أردت الكتاب بصيغة EPUB فاطلبه صراحة (مثل: "أخرج الكتاب EPUB أيضاً")، ثم افتحه بقارئ يدعم أرقام الصفحات، كبرنامج [Thorium Reader](https://thorium.edrlab.org/en/) المجاني.
 
@@ -134,6 +134,7 @@ $env:PYTHONIOENCODING="utf-8"; python -B run_tests.py
 - **[validate_chunk.py](.agents/skills/ocr-transcription/scripts/validate_chunk.py)**: يتحقق من صفحات كل جزء وواصماتها.
 - **[verify_quran.py](.agents/skills/ocr-transcription/scripts/verify_quran.py)**: يقابل الآيات بنص المجمع قبل الدمج.
 - **[merge_parts.py](.agents/skills/ocr-transcription/scripts/merge_parts.py)**: يدمج الأجزاء في ملف واحد، ويطبع تقرير الجودة، وينظف الملفات الوسيطة.
+- **[finish_book.py](.agents/skills/ocr-transcription/scripts/finish_book.py)**: يشغّل التحقق ومطابقة الآيات والدمج والتحويل إلى Word بأمر واحد، ويقف عند أول خطأ أو مراجعة لازمة.
 - **[convert_to_docx.py](.agents/skills/ocr-transcription/scripts/convert_to_docx.py)**: يحول الناتج إلى Word.
 - **[convert_to_epub.py](.agents/skills/ocr-transcription/scripts/convert_to_epub.py)**: يحول الناتج إلى EPUB عند الطلب.
 
