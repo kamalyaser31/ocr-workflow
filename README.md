@@ -129,7 +129,7 @@ $env:PYTHONIOENCODING="utf-8"; python -B run_tests.py
 يشغّلها الوكيل بنفسه بهذا الترتيب، وتفصيل كل سكربت ووحداته المساعدة في [حالة المشروع](project_state.md):
 
 - **[splitt_pdf.py](.agents/skills/ocr-transcription/scripts/splitt_pdf.py)**: يقسم ملف PDF إلى أجزاء في المسار المباشر.
-- **[sample_pages.py](.agents/skills/ocr-transcription/scripts/sample_pages.py)**: يجمع الصفحات التي تُبنى عليها قرارات تنسيق الكتاب في ملف PDF واحد صغير، في المسار المباشر.
+- **[sample_pages.py](.agents/skills/ocr-transcription/scripts/sample_pages.py)**: يجمع في ملف PDF واحد صغير الصفحات التي تُبنى عليها قرارات تنسيق الكتاب، أو صفحة من كل جزء مع نصها للمقارنة بالأصل (`--compare`)، في المسار المباشر.
 - **[pdf_to_images.py](.agents/skills/ocr-transcription/scripts/pdf_to_images.py)**: يحول صفحات PDF إلى صور في مسار الصور، ويذكر بالخيار `--info-only` عدد الصفحات والروابط والفهرس الداخلي.
 - **[validate_chunk.py](.agents/skills/ocr-transcription/scripts/validate_chunk.py)**: يتحقق من صفحات كل جزء وواصماتها.
 - **[verify_quran.py](.agents/skills/ocr-transcription/scripts/verify_quran.py)**: يقابل الآيات بنص المجمع قبل الدمج.

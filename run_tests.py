@@ -1141,6 +1141,35 @@ def test_sample_holds_requested_pages_and_maps_them() -> None:
     in_temporary_project(verify_sample)
 
 
+def test_comparison_sample_pairs_a_page_of_every_part_with_its_text() -> None:
+    def scenario(project_dir: Path) -> None:
+        sample_path = split_book_with_numbered_widths(project_dir, "1-40")
+        output_dir = project_dir / "output_parts"
+        result = run_script("sample_pages.py", ["--compare"], project_dir)
+        assert result.returncode == 1 and "validate_chunk.py" in result.stderr
+
+        for part, first_page in ((1, 1), (2, 21)):
+            pages = [
+                # The middle pages of the second part have no text to compare.
+                f"--- Page {page} ---\n"
+                + ("[صفحة فارغة فعلياً: فاصلة]" if page in (30, 31) else f"نص {page}")
+                for page in range(first_page, first_page + 20)
+            ]
+            temp_path = output_dir / f"part_{part}_temp.md"
+            temp_path.write_text("\n".join(pages), encoding="utf-8")
+        assert run_script("validate_chunk.py", ["--all"], project_dir).returncode == 0
+        result = run_script("sample_pages.py", ["--compare"], project_dir)
+        assert result.returncode == 0, result.stderr
+        assert sampled_book_pages(sample_path) == [10, 29]
+        text = (output_dir / "sample.md").read_text(encoding="utf-8")
+        assert text == "--- Page 10 ---\nنص 10\n\n--- Page 29 ---\nنص 29\n"
+
+        assert run_script("merge_parts.py", [], project_dir).returncode == 0
+        assert not list(output_dir.iterdir())
+
+    in_temporary_project(scenario)
+
+
 def test_default_sample_stays_in_the_selection() -> None:
     def verify_sample(project_dir: Path) -> None:
         sample_path = split_book_with_numbered_widths(project_dir, "11-50")
@@ -1650,6 +1679,38 @@ def test_verse_split_after_a_page_with_notes_is_one_passage() -> None:
         assert styled.count("custom-style") == 3, styled
 
 
+def test_verse_reopened_by_the_next_part_is_joined() -> None:
+    def scenario(project_dir: Path) -> None:
+        first, second = write_verified_parts(
+            project_dir,
+            "--- Page 1 ---\nقال: ﴿الْحَمْدُ لِلَّهِ رَبِّ\n\n--- Footnotes ---\n"
+            "[^p1-1]: مثل ﴿اللَّهُ الصَّمَدُ﴾.\n",
+            "--- Page 2 ---\n\n﴿الْعَالَمِينَ﴾ ثم ﴿اللَّهُ الصَّمَدُ﴾.\n",
+        )
+        assert run_script("verify_quran.py", ["--apply"], project_dir).returncode == 0
+        report = (project_dir / "output_parts" / "quran_report.md").read_text(
+            encoding="utf-8"
+        )
+        assert "والأقواس بلا نظير: 0" in report, report
+        assert "قال: ﴿ٱلۡحَمۡدُ" in first.read_text(encoding="utf-8")
+        assert "\n\nٱلۡعَٰلَمِينَ﴾ ثم ﴿" in second.read_text(encoding="utf-8")
+
+    in_temporary_project(scenario)
+    # Closed verses, and an ayah number at the top of a page, keep their brackets.
+    for text in (
+        "--- Page 1 ---\n﴿أ﴾\n--- Page 2 ---\n﴿ب﴾",
+        "--- Page 1 ---\n﴿أ\n--- Page 2 ---\n﴿٢﴾ ب﴾",
+        "--- Page 1 ---\n﴿أ\n--- Page 2 ---\nب\n--- Page 3 ---\n﴿ج﴾",
+    ):
+        assert verify_quran_module.join_reopened_verses(text) == text
+
+
+def test_withheld_pages_are_reported() -> None:
+    text = "--- Page 1 ---\nنص\n--- Page 2 ---\n[صفحة لم تُفرَّغ: منعها المرشح]\n"
+    report = "\n".join(quality_module.build_report(text))
+    assert "صفحات لم تُفرَّغ وتحتاج إلى إكمال (1): 2" in report, report
+
+
 def test_verify_quran_leaves_other_riwayat_untouched() -> None:
     def scenario(project_dir: Path) -> None:
         paths = write_verified_parts(project_dir, *SPLIT_VERSE_PARTS)
@@ -1918,6 +1979,7 @@ TESTS = [
     test_book_decisions_survive_until_cleanup,
     test_merge_prints_decisions_before_deleting_them,
     test_sample_holds_requested_pages_and_maps_them,
+    test_comparison_sample_pairs_a_page_of_every_part_with_its_text,
     test_default_sample_stays_in_the_selection,
     test_sample_refusals_write_nothing,
     test_finish_book_runs_every_step_with_the_chosen_riwayah,
@@ -1941,6 +2003,8 @@ TESTS = [
     test_verify_quran_corrects_only_likely_slips,
     test_verse_split_between_two_parts_is_one_passage,
     test_verse_split_after_a_page_with_notes_is_one_passage,
+    test_verse_reopened_by_the_next_part_is_joined,
+    test_withheld_pages_are_reported,
     test_verify_quran_leaves_other_riwayat_untouched,
     test_verify_quran_needs_validated_parts_and_merge_removes_its_report,
     test_word_shows_verified_verses_in_the_embedded_font,

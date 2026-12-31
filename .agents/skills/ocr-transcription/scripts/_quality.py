@@ -25,11 +25,13 @@ PAGE_TAGS = {
     "blank": "[صفحة فارغة فعلياً",
     "missing": "[صفحة مفقودة",
     "illegible": "[نص غير مقروء",
+    "withheld": "[صفحة لم تُفرَّغ",
 }
 NONSTANDARD_CHARACTERS = ("ک", "ی", "ﬁ", "ﬂ")
 ISSUE_LABELS = {
     "untagged_empty": "صفحات بلا نص ولا وسم",
     "illegible": "صفحات فيها نص غير مقروء",
+    "withheld": "صفحات لم تُفرَّغ وتحتاج إلى إكمال",
     "missing": "صفحات مفقودة في الأصل",
     "blank": "صفحات فارغة فعلياً",
     "undefined_footnote": "حواش مُحال إليها بلا تعريف",

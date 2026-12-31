@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _quran import Match, Quran  # noqa: E402
-from _quran_quotes import find_quotes  # noqa: E402
+from _quran_quotes import find_quotes, separate_notes  # noqa: E402
 from _shared import (  # noqa: E402
     PAGE_MARKER_LINE,
     QURAN_REPORT_FILENAME,
@@ -30,6 +30,12 @@ REPLACED_HEADING = "## ما استُبدل به نص المجمع"
 MAX_QUOTE_LENGTH = 80
 MIN_WORDS_TO_CORRECT = 4
 CONTEXT_LENGTH = 100
+# A verse left open at the end of a page, then a page that opens it once more.
+REOPENED_VERSE = re.compile(
+    r"﴿(?:(?!^--- Page )[^﴿﴾])*^--- Page [0-9]+ ---\s*"
+    r"(?P<repeated>﴿)(?!\s*[0-9٠-٩]+\s*﴾)",
+    re.MULTILINE,
+)
 MARKS = re.compile("[\u0640\u064b-\u065f\u0670]")
 # Names of readers and their narrators, and talk of mistakes in reciting or an
 # exercise to correct them: beside them, a form that differs is most likely meant.
@@ -88,6 +94,18 @@ def is_transcription_slip(match: Match, quote: str, context: str) -> bool:
         and match.distance == 1
         and not READING_TALK.search(MARKS.sub("", context))
     )
+
+
+def join_reopened_verses(text: str) -> str:
+    """Drop the bracket that a page adds before the rest of an open verse.
+
+    The page is often another subagent's, which cannot see the first half.
+    """
+    bodies, _ = separate_notes(text)
+    repeated = [match.start("repeated") for match in REOPENED_VERSE.finditer(bodies)]
+    for position in reversed(repeated):
+        text = text[:position] + text[position + 1 :]
+    return text
 
 
 def verify_text(text: str, quran: Quran, replaces: bool) -> Verification:
@@ -162,7 +180,9 @@ def verify_run(progress_path: Path, applies: bool, riwayah: str) -> None:
     # Joined, so that a verse may run over from one part to the next.
     text = PART_BREAK.join(path.read_text(encoding="utf-8") for path in part_paths)
     replaces = applies and riwayah == "hafs"
-    result = verify_text(text, Quran(), replaces)
+    result = verify_text(
+        join_reopened_verses(text) if replaces else text, Quran(), replaces
+    )
     if result.text != text:
         for path, part_text in zip(part_paths, result.text.split(PART_BREAK)):
             write_text_atomic(path, part_text)
